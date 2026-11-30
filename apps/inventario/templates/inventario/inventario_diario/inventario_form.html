@@ -128,34 +128,72 @@ Inventario diario
             {{ formset.management_form }}
 
 
-            <div
-                class="bg-white rounded-xl shadow border
-                       overflow-hidden"
-            >
+            {% regroup formset by variante.producto.categoria as categorias %}
 
-                <table class="min-w-full">
+{{ formset.non_form_errors }}
 
-                    <thead class="bg-gray-50">
+<div class="space-y-6">
+
+    {% for categoria in categorias %}
+
+        <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+
+            <!-- ENCABEZADO DE CATEGORÍA -->
+
+            <div class="flex items-center justify-between gap-3
+                        bg-slate-100 border-b border-gray-200 px-5 py-4">
+
+                <div class="flex items-center gap-3">
+
+                    <i
+                        data-lucide="package"
+                        class="w-5 h-5 text-[#0098CE]"
+                    ></i>
+
+                    <h2 class="font-bold text-gray-800">
+
+                        {{ categoria.grouper.nombre|default:"Sin categoría" }}
+
+                    </h2>
+
+                </div>
+
+                <span class="text-sm text-gray-500">
+
+                    {{ categoria.list|length }} variantes
+
+                </span>
+
+            </div>
+
+
+            <!-- TABLA DE VARIANTES -->
+
+            <div class="overflow-x-auto">
+
+                <table class="w-full table-fixed min-w-[650px]">
+
+                    <thead class="bg-gray-50 text-sm text-gray-600">
 
                         <tr>
 
-                            <th class="px-4 py-3 text-left">
+                            <th class="w-[32%] px-4 py-3 text-left">
                                 Producto
                             </th>
 
-                            <th class="px-4 py-3 text-center">
+                            <th class="w-[17%] px-4 py-3 text-center">
                                 Anterior
                             </th>
 
-                            <th class="px-4 py-3 text-center">
+                            <th class="w-[17%] px-4 py-3 text-center">
                                 Consumo
                             </th>
 
-                            <th class="px-4 py-3 text-center">
+                            <th class="w-[17%] px-4 py-3 text-center">
                                 Esperado
                             </th>
 
-                            <th class="px-4 py-3 text-center">
+                            <th class="w-[17%] px-4 py-3 text-center">
                                 Conteo físico
                             </th>
 
@@ -164,24 +202,28 @@ Inventario diario
                     </thead>
 
 
-                    <tbody class="divide-y">
+                    <tbody class="divide-y divide-gray-100">
 
-                        {% for form in formset %}
+                        {% for form in categoria.list %}
 
-                            {{ form.variante_id }}
+                            <tr class="hover:bg-slate-50 transition">
 
-                            <tr>
-
-                                <!-- PRODUCTO -->
+                                <!-- PRODUCTO Y VARIANTE -->
 
                                 <td class="px-4 py-4">
 
+                                    {{ form.variante_id }}
+
                                     <div class="font-semibold text-gray-900">
+
                                         {{ form.variante.nombre }}
+
                                     </div>
 
-                                    <div class="text-sm text-gray-500">
+                                    <div class="text-xs text-gray-500 mt-1">
+
                                         {{ form.variante.producto.nombre }}
+
                                     </div>
 
                                 </td>
@@ -193,12 +235,16 @@ Inventario diario
 
                                     {% if form.datos_teoricos.fecha_ultimo_conteo %}
 
-                                        <div class="font-semibold">
+                                        <div class="font-medium text-gray-800">
+
                                             {{ form.datos_teoricos.inventario_inicial|floatformat:"-4" }}
+
                                         </div>
 
-                                        <div class="text-xs text-gray-400">
+                                        <div class="text-xs text-gray-400 mt-1">
+
                                             {{ form.datos_teoricos.fecha_ultimo_conteo|date:"d/m/Y" }}
+
                                         </div>
 
                                     {% else %}
@@ -231,14 +277,16 @@ Inventario diario
                                 </td>
 
 
-                                <!-- ESPERADO -->
+                                <!-- EXISTENCIA ESPERADA -->
 
                                 <td class="px-4 py-4 text-center">
 
                                     {% if form.datos_teoricos.cantidad_teorica != None %}
 
-                                        <span class="font-bold">
+                                        <span class="font-bold text-gray-900">
+
                                             {{ form.datos_teoricos.cantidad_teorica|floatformat:"-4" }}
+
                                         </span>
 
                                     {% else %}
@@ -257,7 +305,9 @@ Inventario diario
                                 <td class="px-4 py-4 text-center">
 
                                     <div class="flex justify-center">
+
                                         {{ form.cantidad }}
+
                                     </div>
 
                                     {% if form.errors %}
@@ -267,8 +317,10 @@ Inventario diario
                                             {% for field, errors in form.errors.items %}
 
                                                 <div>
+
                                                     {{ field }}:
                                                     {{ errors|striptags }}
+
                                                 </div>
 
                                             {% endfor %}
@@ -283,10 +335,27 @@ Inventario diario
 
                         {% endfor %}
 
-                        </tbody>
+                    </tbody>
+
                 </table>
 
             </div>
+
+        </div>
+
+    {% empty %}
+
+        <div class="bg-white rounded-xl border p-8 text-center text-gray-500">
+
+            No existen variantes disponibles para capturar.
+
+        </div>
+
+    {% endfor %}
+
+</div>
+
+
 
 
             <div class="flex justify-end mt-6">

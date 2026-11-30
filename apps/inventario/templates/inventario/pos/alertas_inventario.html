@@ -8,52 +8,127 @@
 <div class="mx-auto max-w-7xl px-3 pb-28">
 
     <!-- ENCABEZADO Y FECHA -->
-    <header class="mb-4 flex flex-wrap items-center justify-between gap-3">
+   <!-- ENCABEZADO Y FILTROS -->
+<header class="mb-4 flex flex-wrap items-center
+               justify-between gap-3">
 
-        <div class="flex items-center gap-3">
+    <!-- TÍTULO Y REGRESAR -->
+    <div class="flex items-center gap-3">
 
-            <i data-lucide="clipboard-list"
-               class="h-7 w-7 text-[#0098CE]">
-            </i>
+        <a href="{% url 'ventas:pos_mas' %}"
+                    class="flex h-11 w-11 items-center justify-center
+                    rounded-xl border border-slate-200
+                    bg-white text-xl text-slate-700">
+                &larr;
+            </a>
 
-            <div>
-                <h1 class="text-xl font-bold text-slate-900">
-                    Alertas de inventario
-                </h1>
+        <i data-lucide="clipboard-list"
+           class="h-7 w-7 text-[#0098CE]">
+        </i>
 
-                <p class="text-xs text-slate-500">
-                    Supervisión de sucursales autorizadas
-                </p>
-            </div>
+        <div>
+            <h1 class="text-xl font-bold text-slate-900">
+                Alertas de inventario
+            </h1>
+
+            <p class="text-xs text-slate-500">
+                Supervisión de sucursales autorizadas
+            </p>
+        </div>
+
+    </div>
+
+    <!-- FORMULARIO DE FILTROS -->
+    <form
+        method="get"
+        class="flex flex-wrap items-end gap-2"
+    >
+
+        <!-- SELECTOR DE SUCURSAL -->
+        <div>
+
+            <label
+                for="sucursal"
+                class="mb-1 block text-xs font-medium
+                       text-slate-500"
+            >
+                Sucursal
+            </label>
+
+            <select
+                id="sucursal"
+                name="sucursal"
+                class="h-10 min-w-44 rounded-lg
+                       border border-slate-300 bg-white
+                       px-3 text-sm text-slate-700
+                       focus:border-[#0098CE]
+                       focus:ring-[#0098CE]"
+            >
+
+                <option value="">
+                    Todas las sucursales
+                </option>
+
+                {% for sucursal in sucursales %}
+
+                    <option
+                        value="{{ sucursal.pk }}"
+                        {% if sucursal_seleccionada.pk == sucursal.pk %}
+                            selected
+                        {% endif %}
+                    >
+                        {{ sucursal.nombre }}
+                    </option>
+
+                {% endfor %}
+
+            </select>
 
         </div>
 
-        <form method="get" class="flex items-center gap-2">
+        <!-- SELECTOR DE FECHA -->
+        <div>
+
+            <label
+                for="fecha"
+                class="mb-1 block text-xs font-medium
+                       text-slate-500"
+            >
+                Fecha de cierre
+            </label>
 
             <input
                 type="date"
                 id="fecha"
                 name="fecha"
-                aria-label="Fecha de cierre"
                 value="{{ fecha|date:'Y-m-d' }}"
-                max="{{ fecha_hoy|date:'Y-m-d' }}"
+                max="{{ fecha_maxima|date:'Y-m-d' }}"
                 required
-                class="rounded-lg border border-slate-300
-                       bg-white px-3 py-2 text-sm"
+                class="h-10 rounded-lg border
+                       border-slate-300 bg-white
+                       px-3 text-sm"
             >
 
-            <button
-                type="submit"
-                class="rounded-lg bg-[#0098CE] px-4 py-2
-                       text-sm font-semibold text-white
-                       hover:bg-sky-700"
-            >
-                Consultar
-            </button>
+        </div>
 
-        </form>
+        <!-- CONSULTAR -->
+        <button
+            type="submit"
+            class="flex h-10 items-center justify-center
+                   gap-2 rounded-lg bg-[#0098CE]
+                   px-4 text-sm font-semibold
+                   text-white transition hover:bg-sky-700"
+        >
+            <i data-lucide="search"
+               class="h-4 w-4"></i>
 
-    </header>
+            Consultar
+
+        </button>
+
+    </form>
+
+</header>
 
     {% if aviso %}
 

@@ -111,74 +111,138 @@ Cierre de inventario
 
 
         <!-- TABLA -->
+{% regroup filas by categoria as categorias %}
 
-        <div
+{{ formset.non_form_errors }}
+
+<div class="space-y-5">
+
+{% for categoria in categorias %}
+
+    <details
+        class="
+            group
+            bg-white
+            border border-gray-200
+            rounded-2xl
+            shadow-sm
+            overflow-hidden
+        "
+        {% if forloop.first %}open{% endif %}
+    >
+
+        <!-- ENCABEZADO DEL ACORDEÓN -->
+
+        <summary
             class="
-                bg-white
-                border border-gray-200
-                rounded-2xl
-                shadow-sm
-                overflow-hidden
+                flex items-center justify-between
+                gap-3
+                px-5 py-4
+                bg-slate-50
+                hover:bg-slate-100
+                cursor-pointer
+                select-none
+                list-none
+                [&::-webkit-details-marker]:hidden
+                transition-colors
             "
         >
 
-            <div class="overflow-x-auto">
+            <div class="flex items-center gap-3">
 
-                <table class="w-full">
+                <div class="
+                    flex items-center justify-center
+                    w-11 h-11
+                    rounded-xl
+                    bg-sky-100
+                    text-[#0098CE]
+                ">
+
+                    <i
+                        data-lucide="package"
+                        class="w-6 h-6"
+                    ></i>
+
+                </div>
+
+                <div>
+
+                    <h2 class="font-bold text-gray-800">
+
+                        {{ categoria.grouper.nombre|default:"Sin categoría" }}
+
+                    </h2>
+
+                    <p
+                        class="text-xs text-gray-500 mt-1"
+                        data-progreso-categoria
+                    >
+                        0 de {{ categoria.list|length }} capturados
+                    </p>
+
+                </div>
+
+            </div>
+
+            <i
+                data-lucide="chevron-down"
+                class="
+                    w-6 h-6
+                    text-gray-500
+                    transition-transform
+                    duration-200
+                    group-open:rotate-180
+                "
+            ></i>
+
+        </summary>
+
+
+        <!-- CONTENIDO DEL ACORDEÓN -->
+
+        <div class="border-t border-gray-200 overflow-x-auto">
+
+         <div class="overflow-x-auto">
+
+                <table class="w-full table-fixed min-w-[550px]">
 
                     <thead class="bg-gray-50">
 
                         <tr>
 
-                            <th
-                                class="
-                                    text-left
-                                    px-5 py-4
-                                    text-xs
-                                    uppercase
-                                    tracking-wide
-                                    text-gray-500
-                                "
-                            >
+                            <th class="
+                                w-[40%]
+                                text-left px-5 py-3
+                                text-xs uppercase
+                                tracking-wide text-gray-500
+                            ">
                                 Producto
                             </th>
 
-                            <th
-                                class="
-                                    text-center
-                                    px-4 py-4
-                                    text-xs
-                                    uppercase
-                                    tracking-wide
-                                    text-gray-500
-                                "
-                            >
+                            <th class="
+                                w-[20%]
+                                text-center px-4 py-3
+                                text-xs uppercase
+                                tracking-wide text-gray-500
+                            ">
                                 Esperado
                             </th>
 
-                            <th
-                                class="
-                                    text-center
-                                    px-4 py-4
-                                    text-xs
-                                    uppercase
-                                    tracking-wide
-                                    text-gray-500
-                                "
-                            >
+                            <th class="
+                                w-[20%]
+                                text-center px-4 py-3
+                                text-xs uppercase
+                                tracking-wide text-gray-500
+                            ">
                                 Físico
                             </th>
 
-                            <th
-                                class="
-                                    text-center
-                                    px-4 py-4
-                                    text-xs
-                                    uppercase
-                                    tracking-wide
-                                    text-gray-500
-                                "
-                            >
+                            <th class="
+                                w-[20%]
+                                text-center px-4 py-3
+                                text-xs uppercase
+                                tracking-wide text-gray-500
+                            ">
                                 Diferencia
                             </th>
 
@@ -189,59 +253,69 @@ Cierre de inventario
 
                     <tbody class="divide-y divide-gray-100">
 
-                        {% for fila in filas %}
+                        {% for fila in categoria.list %}
 
                             <tr
-                                class="fila-inventario"
+                                class="fila-inventario hover:bg-slate-50 transition"
                                 data-esperado="{% if fila.item.cantidad_teorica is not None %}{{ fila.item.cantidad_teorica|unlocalize }}{% endif %}"
                             >
+
+                                <!-- PRODUCTO -->
 
                                 <td class="px-5 py-4">
 
                                     {{ fila.form.variante_id }}
 
-                                    <p class="font-semibold text-gray-900">
-                                        {{ fila.item.variante.nombre }}
-                                    </p>
+                                    {% if fila.item %}
 
-                                    <p class="text-sm text-gray-500">
-                                         {{ fila.item.variante.producto.nombre }}
-                                        
-                                                                           </p>
+                                        <p class="font-semibold text-gray-900">
+
+                                            {{ fila.item.variante.nombre }}
+
+                                        </p>
+
+                                        <p class="text-xs text-gray-500 mt-1">
+
+                                            {{ fila.item.variante.producto.nombre }}
+
+                                        </p>
+
+                                    {% else %}
+
+                                        <p class="text-sm text-red-600">
+
+                                            Variante no disponible
+
+                                        </p>
+
+                                    {% endif %}
+
+                                    {{ fila.form.variante_id.errors }}
+                                    {{ fila.form.non_field_errors }}
 
                                 </td>
 
 
-                                <!-- ESPERADO -->
+                                <!-- EXISTENCIA ESPERADA -->
 
-                                <td
-                                    class="
-                                        px-4 py-4
-                                        text-center
-                                    "
-                                >
+                                <td class="px-4 py-4 text-center">
 
-                                    {% if fila.item.cantidad_teorica is not None %}
+                                    {% if fila.item and fila.item.cantidad_teorica is not None %}
 
-                                        <span
-                                            class="
-                                                text-lg
-                                                font-bold
-                                                text-gray-900
-                                            "
-                                        >
-                                            {{ fila.item.cantidad_teorica|floatformat:4 }}
+                                        <span class="
+                                            text-lg font-bold text-gray-900
+                                        ">
+
+                                            {{ fila.item.cantidad_teorica|floatformat:"-4" }}
+
                                         </span>
 
                                     {% else %}
 
-                                        <span
-                                            class="
-                                                text-sm
-                                                text-gray-400
-                                            "
-                                        >
+                                        <span class="text-sm text-gray-400">
+
                                             Sin base
+
                                         </span>
 
                                     {% endif %}
@@ -249,27 +323,24 @@ Cierre de inventario
                                 </td>
 
 
-                                <!-- FÍSICO -->
+                                <!-- CONTEO FÍSICO -->
 
-                                <td
-                                    class="
-                                        px-4 py-4
-                                        w-44
-                                    "
-                                >
+                                <td class="px-4 py-4">
 
-                                    {{ fila.form.cantidad }}
+                                    <div class="flex justify-center">
+
+                                        {{ fila.form.cantidad }}
+
+                                    </div>
 
                                     {% for error in fila.form.cantidad.errors %}
 
-                                        <p
-                                            class="
-                                                mt-1
-                                                text-xs
-                                                text-red-600
-                                            "
-                                        >
+                                        <p class="
+                                            mt-1 text-xs text-red-600
+                                        ">
+
                                             {{ error }}
+
                                         </p>
 
                                     {% endfor %}
@@ -279,15 +350,12 @@ Cierre de inventario
 
                                 <!-- DIFERENCIA -->
 
-                                <td
-                                    class="
-                                        diferencia
-                                        px-4 py-4
-                                        text-center
-                                        text-lg
-                                        font-bold
-                                    "
-                                >
+                                <td class="
+                                    diferencia
+                                    px-4 py-4
+                                    text-center
+                                    text-lg font-bold
+                                ">
 
                                     —
 
@@ -304,6 +372,21 @@ Cierre de inventario
             </div>
 
         </div>
+
+    </details>
+
+{% empty %}
+
+    <div class="
+        bg-white rounded-2xl border
+        p-8 text-center text-gray-500
+    ">
+        No existen variantes disponibles para realizar el cierre.
+    </div>
+
+{% endfor %}
+
+</div>
 
 
         <!-- GUARDAR -->
@@ -506,3 +589,7 @@ document.addEventListener(
 </script>
 
 {% endblock %}
+
+
+
+

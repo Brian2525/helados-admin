@@ -305,10 +305,16 @@ class InventarioDiarioView(SucursalPermissionMixin, LoginRequiredMixin, View):
                     "ambos",
                 ],
             )
-            .select_related("producto")
+            .select_related("producto",
+                            "producto__categoria")
+
+
+            
             .order_by(
                 "producto__nombre",
                 "nombre",
+                "producto__categoria__nombre",
+                "pk",
             )
         )
 
@@ -1261,9 +1267,28 @@ class CierreInventarioView(
 
     def get_existencias(self):
 
-        return existencia_teorica_diaria(
+        existencias = existencia_teorica_diaria(
             sucursal=self.request.sucursal_activa,
             fecha=self.get_fecha(),
+        )
+
+        def orden(item):
+
+            variante = item["variante"]
+            producto = variante.producto
+            categoria = producto.categoria
+
+            return (
+                categoria is None,
+                categoria.nombre.casefold() if categoria else "",
+                producto.nombre.casefold(),
+                variante.nombre.casefold(),
+                variante.pk,
+            )
+
+        return sorted(
+            existencias,
+            key=orden,
         )
 
     def get_initial(self):
@@ -1289,6 +1314,7 @@ class CierreInventarioView(
         formset = kwargs.get("formset")
 
         if formset is None:
+
             formset = CierreInventarioFormSet(
                 initial=[
                     {
@@ -1298,26 +1324,67 @@ class CierreInventarioView(
                 ]
             )
 
-        # Relacionamos cada formulario con su cálculo
+        # Diccionario de existencias por variante
+        existencias_por_variante = {
+            item["variante"].id: item
+            for item in existencias
+        }
+
         filas = []
 
-        for item, form in zip(
-            existencias,
-            formset.forms,
-        ):
+        for form in formset.forms:
+
+            try:
+                variante_id = int(
+                    form["variante_id"].value()
+                )
+
+            except (TypeError, ValueError):
+                variante_id = None
+
+            item = existencias_por_variante.get(
+                variante_id
+            )
 
             filas.append(
                 {
                     "item": item,
                     "form": form,
+                    "categoria": (
+                        item["variante"].producto.categoria
+                        if item else None
+                    ),
                 }
             )
+
+        # Orden visual de las filas
+        def orden_fila(fila):
+
+            item = fila["item"]
+
+            if item is None:
+                return (True, "", "", "", 0)
+
+            variante = item["variante"]
+            producto = variante.producto
+            categoria = fila["categoria"]
+
+            return (
+                categoria is None,
+                categoria.nombre.casefold() if categoria else "",
+                producto.nombre.casefold(),
+                variante.nombre.casefold(),
+                variante.pk,
+            )
+
+        filas.sort(key=orden_fila)
 
         context["fecha"] = self.get_fecha()
         context["formset"] = formset
         context["filas"] = filas
 
         return context
+
 
     @transaction.atomic
     def post(self, request, *args, **kwargs):
@@ -2015,15 +2082,12 @@ class AlertasInventarioPOSView(
     View,
 ):
 
-    template_name = (
-        "inventario/pos/alertas_inventario.html"
-    )
+    template_name = "inventario/pos/alertas_inventario.html"
 
     def get(self, request):
 
         fecha_default = (
-            timezone.localdate()
-            - timedelta(days=1)
+            timezone.localdate() - timedelta(days=1)
         )
 
         fecha_texto = request.GET.get(
@@ -2036,12 +2100,42 @@ class AlertasInventarioPOSView(
         except (TypeError, ValueError):
             fecha = fecha_default
 
-        # Sucursales autorizadas del usuario.
-        sucursales = self.get_sucursales_usuario()
+        # SUCURSALES AUTORIZADAS
+        sucursales = Sucursal.objects.filter(
+            pk__in=self.get_sucursales_usuario(),
+            activa=True,
+        ).order_by("nombre")
 
+        # SUCURSAL SELECCIONADA
+        sucursal_id = request.GET.get("sucursal", "")
+
+        sucursal_seleccionada = None
+        sucursales_consulta = sucursales
+
+        if sucursal_id:
+
+            try:
+                sucursal_seleccionada = sucursales.get(
+                    pk=sucursal_id
+                )
+
+            except (
+                Sucursal.DoesNotExist,
+                ValueError,
+                TypeError,
+            ):
+                raise PermissionDenied(
+                    "No tienes acceso a esta sucursal."
+                )
+
+            sucursales_consulta = sucursales.filter(
+                pk=sucursal_seleccionada.pk
+            )
+
+        # CONSULTAR ALERTAS
         resultado = obtener_alertas_inventario(
             fecha=fecha,
-            sucursales=sucursales,
+            sucursales=sucursales_consulta,
         )
 
         return render(
@@ -2050,6 +2144,11 @@ class AlertasInventarioPOSView(
             {
                 "fecha": fecha,
                 "fecha_hoy": timezone.localdate(),
+                "fecha_maxima": fecha_default,
+
+                "sucursales": sucursales,
+                "sucursal_seleccionada": sucursal_seleccionada,
+
                 "alertas": resultado["alertas"],
                 "resumen": resultado["resumen"],
                 "aviso": resultado["aviso"],
