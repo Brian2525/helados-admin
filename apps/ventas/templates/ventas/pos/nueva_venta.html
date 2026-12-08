@@ -31,6 +31,7 @@
 </style>
 <form method="post" id="venta-form">
     {% csrf_token %}
+    <input type="hidden" name="items_json" id="items-json" value="[]">
 
     <div class="pos-layout">
         <!-- PRODUCTOS -->
@@ -122,6 +123,7 @@
                         <span id="descuento-venta" class="font-semibold">-$0.00</span>
                     </div>
 
+                    <button type="button" id="reintentar-calculo" class="hidden text-sm text-blue-600 mb-2">Reintentar cálculo</button>
                     <div id="estado-promociones" class="hidden text-xs text-gray-500 mb-2" role="status" aria-live="polite"></div>
 
                     <div class="flex items-center justify-between border-t border-gray-200 pt-2.5 mb-3">
@@ -156,25 +158,9 @@
     </div>
 </div>
 
-<!-- DATOS DE PRODUCTOS / VARIANTES -->
+{{ catalogo_pos|json_script:"catalogo-pos" }}
 <script>
-const productosPOS = {
-    {% for producto in productos %}
-    "{{ producto.id }}": {
-        nombre: "{{ producto.nombre|escapejs }}",
-        variantes: [
-            {% for variante in producto.variantes_pos %}
-            {
-                id: "{{ variante.id }}",
-                nombre: "{{ variante.nombre|escapejs }}",
-                precio: "{{ variante.precio_venta }}", 
-                imagen: "{{ variante.imagen_pos_url|escapejs }}"
-            },
-            {% endfor %}
-        ]
-    },
-    {% endfor %}
-};
+const productosPOS = JSON.parse(document.getElementById("catalogo-pos").textContent);
 </script>
 
 <!-- POS + PROMOCIONES: TODO DENTRO DEL MISMO ÁMBITO -->
@@ -195,7 +181,17 @@ document.addEventListener("DOMContentLoaded", function () {
     const modal = document.getElementById("modal-variantes");
     const modalNombre = document.getElementById("modal-producto-nombre");
     const modalOpciones = document.getElementById("modal-opciones");
-    const urlPromociones = "{% url 'ventas:pos_calcular_promociones' %}";
+    const urlPromociones = ventaForm.action;
+    const itemsJson = document.getElementById("items-json");
+    const reintentar = document.getElementById("reintentar-calculo");
+    reintentar.addEventListener("click", actualizarPromociones);
+    function serializarCarrito() {
+        return JSON.stringify(Object.values(carrito).map(item => ({
+            variante_id: item.variante_id,
+            cantidad: String(item.cantidad),
+            modificadores_ids: item.modificadores_ids
+        })));
+    }
 
     let revisionCarrito = 0;
     let controladorPromociones = null;
@@ -263,6 +259,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
     async function actualizarPromociones() {
         const revision = ++revisionCarrito;
+        reintentar.classList.add("hidden");
         const items = Object.values(carrito);
 
         if (controladorPromociones) controladorPromociones.abort();
@@ -285,7 +282,8 @@ document.addEventListener("DOMContentLoaded", function () {
         const datos = new FormData();
         datos.append("csrfmiddlewaretoken",
             ventaForm.querySelector('[name="csrfmiddlewaretoken"]').value);
-        items.forEach(item => datos.append(`cantidad_${item.id}`, item.cantidad));
+        datos.append("items_json", serializarCarrito());
+        datos.append("accion", "calcular");
 
         const controlador = new AbortController();
         controladorPromociones = controlador;
@@ -297,10 +295,8 @@ document.addEventListener("DOMContentLoaded", function () {
                 credentials: "same-origin",
                 signal: controlador.signal
             });
-            if (!respuesta.ok) {
-                throw new Error(`Error HTTP ${respuesta.status} al calcular promociones`);
-            }
             const calculo = await respuesta.json();
+            if (!respuesta.ok) throw new Error(calculo.error || "No se pudo calcular el total.");
             if (revision !== revisionCarrito) return;
             if (!Number.isFinite(Number(calculo.total)) ||
                 !Number.isFinite(Number(calculo.subtotal)) ||
@@ -314,8 +310,9 @@ document.addEventListener("DOMContentLoaded", function () {
         } catch (error) {
             if (revision !== revisionCarrito || error.name === "AbortError") return;
             console.error("Error de promociones POS:", error);
-            mostrarEstadoPromociones("No se pudo calcular el total. Revisa la conexión o intenta de nuevo.", true);
-            btnCobrar.textContent = "Reintentar cálculo";
+            mostrarEstadoPromociones(error.message || "No se pudo calcular el total.", true);
+            reintentar.classList.remove("hidden");
+            btnCobrar.textContent = "Cobrar";
             btnCobrar.disabled = true;
         } finally {
             if (revision === revisionCarrito) {
@@ -334,11 +331,12 @@ document.addEventListener("DOMContentLoaded", function () {
 
         if (producto.variantes.length === 1) {
             const variante = producto.variantes[0];
-            agregarVariante(variante.id, producto.nombre, variante.nombre, variante.precio);
+            seleccionarVariante(producto, variante);
             return;
         }
 
         modalNombre.textContent = producto.nombre;
+        modalOpciones.className = "grid grid-cols-2 sm:grid-cols-3 gap-2 p-3";
         modalOpciones.replaceChildren();
 
         producto.variantes.forEach(function (variante) {
@@ -367,8 +365,7 @@ document.addEventListener("DOMContentLoaded", function () {
             boton.appendChild(nombre);
             boton.appendChild(precio);
             boton.addEventListener("click", function () {
-                agregarVariante(variante.id, producto.nombre, variante.nombre, variante.precio);
-                cerrarModal();
+                seleccionarVariante(producto, variante);
             });
             modalOpciones.appendChild(boton);
         });
@@ -389,21 +386,98 @@ document.addEventListener("DOMContentLoaded", function () {
         if (event.key === "Escape") cerrarModal();
     });
 
-    function agregarVariante(id, productoNombre, varianteNombre, precio) {
-        id = String(id);
-        precio = Number(precio);
-        if (!Number.isFinite(precio)) return;
-        if (carrito[id]) {
-            carrito[id].cantidad += 1;
-        } else {
-            carrito[id] = {
-                id: id,
-                producto: productoNombre,
-                variante: varianteNombre,
-                precio: precio,
-                cantidad: 1
-            };
+    function seleccionarVariante(producto, variante) {
+        const grupos = variante.grupos || [];
+        if (!grupos.length) {
+            agregarVariante(producto, variante, []);
+            cerrarModal();
+            return;
         }
+        modalNombre.textContent = producto.nombre + " · " + variante.nombre;
+        modalOpciones.className = "space-y-3 p-3";
+        modalOpciones.replaceChildren();
+        const seleccion = new Map();
+        const confirmar = document.createElement("button");
+        confirmar.type = "button";
+        confirmar.className = "w-full bg-blue-600 text-white font-bold py-3 rounded-lg disabled:opacity-40";
+        const estado = document.createElement("p");
+        estado.className = "text-xs text-gray-500";
+        function actualizarSeleccion() {
+            const elegidos = [];
+            let valido = true;
+            for (const grupo of grupos) {
+                const ids = seleccion.get(grupo.id);
+                if (ids.size < grupo.minimo || ids.size > grupo.maximo) valido = false;
+                elegidos.push(...grupo.opciones.filter(o => ids.has(o.id)));
+            }
+            const precio = Number(variante.precio) + elegidos.reduce((n, o) => n + Number(o.precio_extra), 0);
+            confirmar.disabled = !valido;
+            confirmar.textContent = "Agregar · " + formatoMoneda(precio);
+            estado.textContent = valido ? "" : "Completa las opciones obligatorias.";
+            return elegidos;
+        }
+        for (const grupo of grupos) {
+            const ids = new Set();
+            seleccion.set(grupo.id, ids);
+            const bloque = document.createElement("fieldset");
+            const titulo = document.createElement("legend");
+            titulo.className = "font-bold text-sm mb-2";
+            titulo.textContent = `${grupo.nombre} (${grupo.minimo}–${grupo.maximo})`;
+            bloque.appendChild(titulo);
+            const opciones = document.createElement("div");
+            opciones.className = "grid grid-cols-2 sm:grid-cols-3 gap-2";
+            const botones = new Map();
+            for (const opcion of grupo.opciones) {
+                const boton = document.createElement("button");
+                boton.type = "button";
+                boton.className = "border border-gray-300 rounded-lg p-3 text-sm font-semibold";
+                boton.textContent = opcion.nombre + (Number(opcion.precio_extra) ? " +" + formatoMoneda(opcion.precio_extra) : "");
+                boton.setAttribute("aria-pressed", "false");
+                botones.set(opcion.id, boton);
+                boton.addEventListener("click", () => {
+                    if (ids.has(opcion.id)) ids.delete(opcion.id);
+                    else if (grupo.maximo === 1) { ids.clear(); ids.add(opcion.id); }
+                    else if (ids.size < grupo.maximo) ids.add(opcion.id);
+                    botones.forEach((b, id) => {
+                        b.classList.toggle("bg-blue-100", ids.has(id));
+                        b.classList.toggle("border-blue-600", ids.has(id));
+                        b.setAttribute("aria-pressed", String(ids.has(id)));
+                    });
+                    actualizarSeleccion();
+                });
+                opciones.appendChild(boton);
+            }
+            bloque.appendChild(opciones);
+            modalOpciones.appendChild(bloque);
+        }
+        confirmar.addEventListener("click", () => {
+            const elegidos = actualizarSeleccion();
+            if (confirmar.disabled) return;
+            agregarVariante(producto, variante, elegidos);
+            cerrarModal();
+        });
+        modalOpciones.append(estado, confirmar);
+        actualizarSeleccion();
+        modal.classList.remove("hidden");
+        modal.classList.add("flex");
+    }
+
+    function agregarVariante(producto, variante, opciones) {
+        const ids = opciones.map(o => o.id).sort((a, b) => a - b);
+        const clave = `${variante.id}:${ids.join(",")}`;
+        const precio = Number(variante.precio) + opciones.reduce((n, o) => n + Number(o.precio_extra), 0);
+        if (!Number.isFinite(precio)) return;
+        if (carrito[clave]) carrito[clave].cantidad += 1;
+        else carrito[clave] = {
+            id: clave,
+            variante_id: variante.id,
+            producto: producto.nombre,
+            variante: variante.nombre,
+            precio,
+            cantidad: 1,
+            modificadores_ids: ids,
+            modificadores_nombres: opciones.map(o => o.nombre)
+        };
         renderCarrito();
     }
 
@@ -444,7 +518,14 @@ document.addEventListener("DOMContentLoaded", function () {
             const precioUnitario = document.createElement("div");
             precioUnitario.className = "text-xs text-gray-400 mt-0.5";
             precioUnitario.textContent = formatoMoneda(item.precio) + " c/u";
-            descripcion.append(producto, variante, precioUnitario);
+            descripcion.append(producto, variante);
+            if (item.modificadores_nombres.length) {
+                const mods = document.createElement("div");
+                mods.className = "text-xs text-blue-700 mt-0.5";
+                mods.textContent = item.modificadores_nombres.join(" · ");
+                descripcion.appendChild(mods);
+            }
+            descripcion.appendChild(precioUnitario);
             const importe = document.createElement("div");
             importe.className = "font-bold text-sm whitespace-nowrap";
             importe.textContent = formatoMoneda(subtotal);
@@ -481,16 +562,11 @@ document.addEventListener("DOMContentLoaded", function () {
             quitar.addEventListener("click", () => eliminarProducto(item.id));
             abajo.append(controles, quitar);
 
-            // Mantener el formato POST esperado por POSNuevaVentaView.
-            const input = document.createElement("input");
-            input.type = "hidden";
-            input.name = `cantidad_${item.id}`;
-            input.value = item.cantidad;
-
-            row.append(arriba, abajo, input);
+            row.append(arriba, abajo);
             carritoContainer.appendChild(row);
         });
 
+        itemsJson.value = serializarCarrito();
         cantidadProductos.textContent = cantidadTotal === 1
             ? "1 producto" : `${cantidadTotal} productos`;
 

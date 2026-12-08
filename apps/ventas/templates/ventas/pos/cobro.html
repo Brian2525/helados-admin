@@ -62,6 +62,19 @@
                             <div class="min-w-0">
                                 <div class="text-sm font-semibold leading-tight text-gray-900">{{ item.producto_nombre }}</div>
                                 <div class="mt-0.5 text-xs text-gray-500">{{ item.variante_nombre }}</div>
+                                {% if item.modificadores %}
+                                    <ul class="mt-1 space-y-0.5 text-xs text-blue-700" aria-label="Personalizaciones">
+                                        {% for modificador in item.modificadores %}
+                                            <li class="flex flex-wrap items-baseline gap-x-1">
+                                                <span aria-hidden="true">↳</span>
+                                                <span>{{ modificador.nombre }}</span>
+                                                {% if modificador.precio_extra > 0 %}
+                                                    <span class="text-gray-500">( +${{ modificador.precio_extra|floatformat:2 }} c/u )</span>
+                                                {% endif %}
+                                            </li>
+                                        {% endfor %}
+                                    </ul>
+                                {% endif %}
                                 <div class="mt-0.5 text-xs text-gray-400">{{ item.cantidad|floatformat:"-2" }} × ${{ item.precio_unitario|floatformat:2 }}</div>
                             </div>
                             <div class="shrink-0 text-sm font-bold text-gray-900">${{ item.subtotal|floatformat:2 }}</div>
@@ -190,7 +203,7 @@
     "use strict";
 
     // Total calculado por Django (incluye promociones).
-    const total = Number("{{ total|floatformat:2 }}".replace(",", "."));
+    const total = Number("{{ total|floatformat:"2u" }}");
     const form = document.getElementById("form-cobro");
     const inputFormaPago = document.getElementById("id_forma_pago");
     const inputMonto = document.getElementById("id_monto_recibido");

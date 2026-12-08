@@ -6,6 +6,55 @@ from .models import ResumenSemanal, Venta, VentaDetalle, VentaDiaria
 # Register your models here.
 
 
+class VentaDetalleModificadorAdmin(admin.ModelAdmin):
+
+    list_display = (
+        "venta_detalle",
+        "nombre",
+        "insumo",
+        "cantidad_consumida",
+        "precio_extra",
+        "created_at",
+    )
+
+    list_filter = (
+        "created_at",
+        "modificador__grupo",
+    )
+
+    search_fields = (
+        "nombre",
+        "venta_detalle__producto_nombre",
+        "venta_detalle__variante_nombre",
+    )
+
+    readonly_fields = (
+        "venta_detalle",
+        "modificador",
+        "nombre",
+        "insumo",
+        "cantidad_consumida",
+        "precio_extra",
+        "created_at",
+    )
+
+    list_select_related = (
+        "venta_detalle",
+        "modificador",
+        "insumo",
+        "insumo__producto",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
 
 class VentaAdmin(admin.ModelAdmin):
     list_display = ("sucursal" ,"fecha_hora", "total", "usuario", "estado")

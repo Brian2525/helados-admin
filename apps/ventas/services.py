@@ -1,4 +1,4 @@
-
+from django.core.exceptions import ValidationError
 from django.db.models import Sum, Count
 from decimal import Decimal
 from datetime import timedelta
@@ -529,6 +529,7 @@ def aplicar_promociones_venta(venta):
     resultado = calcular_promociones_carrito(
         cantidades_carrito=cantidades_carrito,
         fecha=fecha_venta,
+        sucursal=venta.sucursal,
     )
 
     # ============================================
@@ -593,8 +594,11 @@ def aplicar_promociones_venta(venta):
         - descuento_total
     )
 
-    if total < Decimal("0.00"):
-        total = Decimal("0.00")
+    if descuento_total < 0 or descuento_total > subtotal:
+        raise ValidationError(
+            "El descuento calculado no es válido."
+    )
+
 
     # ============================================
     # 10. ACTUALIZAR VENTA

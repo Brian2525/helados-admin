@@ -1,9 +1,6 @@
 from django.contrib import admin
 from django.utils.html import format_html
-
-from .models import Producto, VarianteProducto, InventarioDiario, Receta, RecetaDetalle, MovimientoInventario, InventarioInicialDetalle, CategoriaProducto 
-
-
+from .models import Producto, VarianteProducto, InventarioDiario, Receta, RecetaDetalle, MovimientoInventario, InventarioInicialDetalle, CategoriaProducto, GrupoModificador, Modificador, VarianteModificador
 
 
 @admin.register(CategoriaProducto)
@@ -54,11 +51,31 @@ class ProductoAdmin(admin.ModelAdmin):
 
     vista_previa.short_description = "Fotografía"
 
+class VarianteModificadorInline(admin.TabularInline):
+
+    model = VarianteModificador
+
+    extra = 0
+
+    fields = (
+        "modificador",
+        "cantidad",
+        "precio_extra",
+        "activo",
+    )
+
+    autocomplete_fields = ("modificador",)
+
+
 
 class VarianteProductoAdmin(admin.ModelAdmin):
     list_display = ("nombre", "producto", "activo")
     list_filter = ("activo", "producto")
-    search_fields = ("nombre",)
+    search_fields = ("nombre","producto__nombre")
+
+    inlines = [
+        VarianteModificadorInline,
+    ]
 
 class InventarioDiarioAdmin(admin.ModelAdmin):
     list_display = ("sucursal", "variante", "fecha", "cantidad")
@@ -125,11 +142,114 @@ class InventarioInicialDetalleAdmin(admin.ModelAdmin):
 
 
 
+class ModificadorInline(admin.TabularInline):
+
+    model = Modificador
+
+    extra = 0
+
+    fields = (
+        "nombre",
+        "insumo",
+        "activo",
+    )
+
+    autocomplete_fields = ("insumo",)
+
+
+class GrupoModificadorAdmin(admin.ModelAdmin):
+
+    list_display = (
+        "nombre",
+        "activo",
+    )
+
+    list_filter = ("activo",)
+
+    search_fields = ("nombre",)
+
+    inlines = [ModificadorInline]
+
+
+
+class ModificadorAdmin(admin.ModelAdmin):
+
+    list_display = (
+        "nombre",
+        "grupo",
+        "insumo",
+        "activo",
+    )
+
+    list_filter = (
+        "grupo",
+        "activo",
+    )
+
+    search_fields = (
+        "nombre",
+        "grupo__nombre",
+        "insumo__nombre",
+        "insumo__producto__nombre",
+    )
+
+    autocomplete_fields = (
+        "grupo",
+        "insumo",
+    )
+
+    list_select_related = (
+        "grupo",
+        "insumo",
+        "insumo__producto",
+    )
+
+
+class VarianteModificadorAdmin(admin.ModelAdmin):
+
+    list_display = (
+        "variante",
+        "modificador",
+        "cantidad",
+        "precio_extra",
+        "activo",
+    )
+
+    list_filter = (
+        "activo",
+        "modificador__grupo",
+        "variante__producto",
+    )
+
+    search_fields = (
+        "variante__nombre",
+        "variante__producto__nombre",
+        "modificador__nombre",
+    )
+
+    autocomplete_fields = (
+        "variante",
+        "modificador",
+    )
+
+    list_select_related = (
+        "variante",
+        "variante__producto",
+        "modificador",
+        "modificador__grupo",
+    )
+
+
+
+
 admin.site.register(Producto, ProductoAdmin)
 admin.site.register(Receta, RecetaAdmin)
 admin.site.register(RecetaDetalle)
 admin.site.register(MovimientoInventario, MovimientoInventarioAdmin)
 admin.site.register(InventarioInicialDetalle, InventarioInicialDetalleAdmin)
+admin.site.register(GrupoModificador, GrupoModificadorAdmin)
+admin.site.register(Modificador, ModificadorAdmin)
+admin.site.register(VarianteModificador, VarianteModificadorAdmin)
 
 
 

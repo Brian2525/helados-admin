@@ -361,6 +361,13 @@ class Producto(models.Model):
 
 
 class VarianteProducto(models.Model):
+    class UnidadMedida(models.TextChoices):
+        UNIDAD = "unidad", "Unidad"
+        GRAMO = "g", "Gramo"
+        MILILITRO = "ml", "Mililitro"
+        KILOGRAMO = "kg", "Kilogramo"
+        LITRO = "l", "Litro"
+
 
     producto = models.ForeignKey(
         Producto,
@@ -396,6 +403,11 @@ class VarianteProducto(models.Model):
     blank=True,
     verbose_name="Imagen de variante",
     help_text="Opcional. Reemplaza la imagen principal."
+)
+    unidad_medida = models.CharField(
+    max_length=10,
+    choices=UnidadMedida.choices,
+    default=UnidadMedida.UNIDAD,
 )
 
     @property
@@ -635,3 +647,178 @@ class InventarioInicialDetalle(models.Model):
             raise ValidationError(
                 "La existencia inicial no puede ser negativa."
             )
+
+###
+###
+###
+#Modificadores para productos terminados, como toppings, sabores, etc.
+###
+###
+###
+
+class GrupoModificador(models.Model):
+
+    nombre = models.CharField(
+        max_length=100,
+        unique=True,
+    )
+
+    minimo_selecciones = models.PositiveSmallIntegerField(
+        default=0,
+    )
+
+    maximo_selecciones = models.PositiveSmallIntegerField(
+        default=1,
+    )
+
+    activo = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = "Grupo de modificadores"
+        verbose_name_plural = "Grupos de modificadores"
+        ordering = ["nombre"]
+
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    maximo_selecciones__gte=models.F(
+                        "minimo_selecciones"
+                    )
+                ),
+                name="grupo_modificador_selecciones_validas",
+            )
+        ]
+
+    def __str__(self):
+        return self.nombre 
+
+    
+
+
+
+class Modificador(models.Model):
+
+    grupo = models.ForeignKey(
+        GrupoModificador,
+        on_delete=models.PROTECT,
+        related_name="modificadores",
+    )
+
+    nombre = models.CharField(
+        max_length=100,
+    )
+
+    insumo = models.ForeignKey(
+        "inventario.VarianteProducto",
+        on_delete=models.PROTECT,
+        related_name="modificadores_como_insumo",
+        null=True,
+        blank=True,
+        help_text="Insumo que se consume al seleccionar esta opción.",
+    )
+
+    activo = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["grupo__nombre", "nombre"]
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["grupo", "nombre"],
+                name="unique_modificador_por_grupo",
+            )
+        ]
+
+    def clean(self):
+        if self.insumo_id:
+            if self.insumo.producto.tipo == "terminado":
+                raise ValidationError(
+                    "El modificador debe utilizar un "
+                    "producto tipo insumo o ambos."
+                )
+
+    def __str__(self):
+        return f"{self.grupo} - {self.nombre}"
+
+
+
+class VarianteModificador(models.Model):
+
+    variante = models.ForeignKey(
+        "inventario.VarianteProducto",
+        on_delete=models.PROTECT,
+        related_name="modificadores_disponibles",
+    )
+
+    modificador = models.ForeignKey(
+        Modificador,
+        on_delete=models.PROTECT,
+        related_name="variantes_configuradas",
+    )
+
+    cantidad = models.DecimalField(
+        max_digits=12,
+        decimal_places=4,
+        default=0,
+        help_text="Cantidad consumida por unidad vendida.",
+    )
+
+    precio_extra = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=0,
+    )
+
+    activo = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["variante", "modificador"],
+                name="unique_variante_modificador",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(cantidad__gte=0),
+                name="modificador_cantidad_no_negativa",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(precio_extra__gte=0),
+                name="modificador_precio_no_negativo",
+            ),
+        ]
+
+    def clean(self):
+
+        if self.variante_id:
+            if self.variante.producto.tipo == "insumo":
+                raise ValidationError(
+                    "No puedes asignar modificadores "
+                    "a un producto que solo es insumo."
+                )
+
+        if self.modificador_id:
+
+            insumo_id = self.modificador.insumo_id
+
+            if insumo_id and self.cantidad <= 0:
+                raise ValidationError(
+                    "La cantidad del insumo debe "
+                    "ser mayor que cero."
+                )
+
+            if not insumo_id and self.cantidad != 0:
+                raise ValidationError(
+                    "Una opción sin insumo debe "
+                    "tener consumo igual a cero."
+                )
+
+            if insumo_id and insumo_id == self.variante_id:
+                raise ValidationError(
+                    "Una variante no puede consumirse "
+                    "a sí misma."
+                )
+
+    def __str__(self):
+        return f"{self.variante} - {self.modificador}"
+
+

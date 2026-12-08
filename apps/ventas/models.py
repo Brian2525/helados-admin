@@ -320,13 +320,11 @@ class VentaDetalle(models.Model):
 
     class Meta:
         ordering = ["id"]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["venta", "variante"],
-                name="unique_variante_por_venta"
-            )
-        ]
 
+
+
+
+        
     def clean(self):
         errors = {}
 
@@ -602,6 +600,80 @@ class CierreDiario(models.Model):
         ]
 
 
+###
+# 
+# 
+# Venta detalle modificadores, para registrar los modificadores aplicados a cada detalle de venta
+###
+###
+###
+###
 
 
 
+class VentaDetalleModificador(models.Model):
+
+    venta_detalle = models.ForeignKey(
+        "ventas.VentaDetalle",
+        on_delete=models.CASCADE,
+        related_name="modificadores",
+    )
+
+    modificador = models.ForeignKey(
+        "inventario.Modificador",
+        on_delete=models.PROTECT,
+    )
+
+    nombre = models.CharField(max_length=100)
+
+    insumo = models.ForeignKey(
+        "inventario.VarianteProducto",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+    )
+
+    cantidad_consumida = models.DecimalField(
+        max_digits=16,
+        decimal_places=6,
+        help_text="Consumo total del insumo en esta línea.",
+    )
+
+    precio_extra = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Precio adicional por unidad vendida.",
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["id"]
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=["venta_detalle", "modificador"],
+                name="unique_modificador_por_detalle",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        insumo__isnull=True,
+                        cantidad_consumida=0,
+                    )
+                    | models.Q(
+                        insumo__isnull=False,
+                        cantidad_consumida__gt=0,
+                    )
+                ),
+                name="venta_modificador_consumo_valido",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(precio_extra__gte=0),
+                name="venta_modificador_precio_positivo",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.venta_detalle} - {self.nombre}"

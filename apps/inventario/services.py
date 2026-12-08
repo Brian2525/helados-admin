@@ -12,46 +12,25 @@ from apps.sucursales.models import Sucursal
 
 CERO = Decimal("0.0000")
 
+
+
 def consumo_teorico_periodo(
     sucursal,
     fecha_inicio,
     fecha_fin,
 ):
     """
-    Calcula el consumo de insumos provocado directamente
-    por las ventas.
-
-    IMPORTANTE:
-    Solo considera recetas cuyo momento de consumo sea
-    'venta'.
-
-    Los productos preparados previamente (Mordiscón,
-    Copa Fiesta, etc.) se descontarán mediante movimientos
-    de preparación y no aquí.
+    Calcula el consumo de inventario por ventas
+    confirmadas durante un periodo.
     """
 
     detalles_venta = (
-        VentaDetalle.objects
+        _detalles_venta_para_consumo(sucursal)
         .filter(
-            venta__sucursal=sucursal,
             venta__fecha_hora__date__range=(
                 fecha_inicio,
                 fecha_fin,
             ),
-            venta__estado=Venta.EstadoVenta.CONFIRMADA,
-
-  
-        )
-        .select_related(
-            "venta",
-            "variante",
-            "variante__producto",
-            "variante__receta",
-        )
-        .prefetch_related(
-            "variante__receta__detalles",
-            "variante__receta__detalles__insumo",
-            "variante__receta__detalles__insumo__producto",
         )
     )
 
@@ -64,54 +43,17 @@ def consumo_teorico_periodo(
 
     for detalle_venta in detalles_venta:
 
-        variante = detalle_venta.variante
+        consumo_detalle = consumo_detalle_venta(
+            detalle_venta
+        )
 
-        # Obtener receta si existe
-        try:
-            receta = variante.receta
-        except Receta.DoesNotExist:
-            receta = None
+        for insumo_id, datos in consumo_detalle.items():
 
-        # ==========================================
-        # PRODUCTO CON RECETA ACTIVA
-        # ==========================================
+            consumos[insumo_id]["variante"] = datos["variante"]
 
-        if receta and receta.activa:
+            consumos[insumo_id]["cantidad"] += datos["cantidad"]
 
-            if receta.momento_consumo == Receta.MomentoConsumo.VENTA:
-
-                for receta_detalle in receta.detalles.all():
-
-                    cantidad_consumida = (
-                        detalle_venta.cantidad
-                        * receta_detalle.cantidad
-                    )
-
-                    insumo = receta_detalle.insumo
-
-                    consumos[insumo.id]["variante"] = insumo
-
-                    consumos[insumo.id]["cantidad"] += cantidad_consumida
-
-            elif receta.momento_consumo == Receta.MomentoConsumo.PREPARACION:
-
-                consumos[variante.id]["variante"] = variante
-
-                consumos[variante.id]["cantidad"] += detalle_venta.cantidad
-
-        # ==========================================
-        # PRODUCTO SIN RECETA
-        # ==========================================
-
-        elif receta is None and variante.producto.controlar_inventario:
-
-            consumos[variante.id]["variante"] = variante
-
-            consumos[variante.id]["cantidad"] += detalle_venta.cantidad
-
-    resultado = list(
-        consumos.values()
-    )
+    resultado = list(consumos.values())
 
     resultado.sort(
         key=lambda item: (
@@ -123,47 +65,39 @@ def consumo_teorico_periodo(
     return resultado
 
 
-
-def consumo_teorico_desde_corte(sucursal, fecha_hora_inicio, fecha_hora_fin):
-    """Consumo vendido en intervalo (inicio, fin), por ID de insumo/variante.
-
-    PREPARACION: ingredientes ya salieron con PRODUCCION_SALIDA;
-    aquí se descuenta únicamente el producto terminado vendido.
-    VENTA: se descuentan insumos por receta.
-    Sin receta: se descuenta la variante vendida si controla inventario.
+def consumo_teorico_desde_corte(
+    sucursal,
+    fecha_hora_inicio,
+    fecha_hora_fin,
+):
     """
-    detalles = (
-        VentaDetalle.objects.filter(
-            venta__sucursal=sucursal,
-            venta__estado=Venta.EstadoVenta.CONFIRMADA,
+    Calcula el consumo por ventas desde un corte autorizado.
+
+    Incluye recetas base y modificadores.
+    No modifica inventarios ni crea movimientos.
+    """
+
+    detalles_venta = (
+        _detalles_venta_para_consumo(sucursal)
+        .filter(
             venta__fecha_hora__gt=fecha_hora_inicio,
             venta__fecha_hora__lt=fecha_hora_fin,
         )
-        .select_related("variante", "variante__producto", "variante__receta")
-        .prefetch_related(
-            "variante__receta__detalles",
-            "variante__receta__detalles__insumo",
-        )
     )
 
-    consumos = defaultdict(lambda: Decimal("0.0000"))
-    for detalle in detalles:
-        variante = detalle.variante
-        try:
-            receta = variante.receta
-        except Receta.DoesNotExist:
-            receta = None
+    consumos = defaultdict(
+        lambda: Decimal("0.0000")
+    )
 
-        if receta is not None and receta.activa:
-            if receta.momento_consumo == Receta.MomentoConsumo.VENTA:
-                for componente in receta.detalles.all():
-                    consumos[componente.insumo_id] += (
-                        detalle.cantidad * componente.cantidad
-                    )
-            elif receta.momento_consumo == Receta.MomentoConsumo.PREPARACION:
-                consumos[variante.id] += detalle.cantidad
-        elif receta is None and variante.producto.controlar_inventario:
-            consumos[variante.id] += detalle.cantidad
+    for detalle_venta in detalles_venta:
+
+        consumo_detalle = consumo_detalle_venta(
+            detalle_venta
+        )
+
+        for insumo_id, datos in consumo_detalle.items():
+
+            consumos[insumo_id] += datos["cantidad"]
 
     return dict(consumos)
 
@@ -453,95 +387,6 @@ def registrar_merma(
     )
 
 
-
-def consumo_teorico_desde_corte(
-    sucursal,
-    fecha_hora_inicio,
-    fecha_hora_fin,
-):
-    """
-    Calcula consumo por ventas desde un corte autorizado.
-
-    Intervalo:
-        fecha_hora_inicio < venta.fecha_hora < fecha_hora_fin
-
-    La fecha_hora_fin representa el inicio del día
-    siguiente al solicitado.
-
-    No modifica inventarios ni crea movimientos.
-    """
-
-    detalles_venta = (
-        VentaDetalle.objects
-        .filter(
-            venta__sucursal=sucursal,
-            venta__fecha_hora__gt=fecha_hora_inicio,
-            venta__fecha_hora__lt=fecha_hora_fin,
-            venta__estado=Venta.EstadoVenta.CONFIRMADA,
-        )
-        .select_related(
-            "venta",
-            "variante",
-            "variante__producto",
-            "variante__receta",
-        )
-        .prefetch_related(
-            "variante__receta__detalles",
-            "variante__receta__detalles__insumo",
-        )
-    )
-
-    consumos = defaultdict(
-        lambda: Decimal("0.0000")
-    )
-
-    for detalle_venta in detalles_venta:
-
-        variante = detalle_venta.variante
-
-        try:
-            receta = variante.receta
-        except Receta.DoesNotExist:
-            receta = None
-
-        if receta and receta.activa:
-
-            if (
-                receta.momento_consumo
-                == Receta.MomentoConsumo.VENTA
-            ):
-
-                for receta_detalle in receta.detalles.all():
-
-                    cantidad = (
-                        detalle_venta.cantidad
-                        * receta_detalle.cantidad
-                    )
-
-                    consumos[
-                        receta_detalle.insumo_id
-                    ] += cantidad
-
-            elif (
-                receta.momento_consumo
-                == Receta.MomentoConsumo.PREPARACION
-            ):
-
-                # Descontar producto terminado vendido.
-                consumos[variante.id] += (
-                    detalle_venta.cantidad
-                )
-
-        elif (
-            receta is None
-            and variante.producto.controlar_inventario
-        ):
-
-            consumos[variante.id] += (
-                detalle_venta.cantidad
-            )
-
-    return dict(consumos)
 
 
 
@@ -867,3 +712,101 @@ def realizar_recuento(
     )
 
     return movimiento
+
+
+
+
+def consumo_detalle_venta(detalle_venta):
+    """
+    Calcula el consumo de una línea de venta,
+    incluyendo su receta base y modificadores.
+    """
+
+    consumos = defaultdict(
+        lambda: {
+            "variante": None,
+            "cantidad": Decimal("0.0000"),
+        }
+    )
+
+    def acumular(insumo, cantidad):
+        consumos[insumo.id]["variante"] = insumo
+        consumos[insumo.id]["cantidad"] += cantidad
+
+    variante = detalle_venta.variante
+
+    try:
+        receta = variante.receta
+    except Receta.DoesNotExist:
+        receta = None
+
+    # ==========================================
+    # RECETA BASE
+    # ==========================================
+
+    if receta and receta.activa:
+
+        if receta.momento_consumo == Receta.MomentoConsumo.VENTA:
+
+            for receta_detalle in receta.detalles.all():
+
+                cantidad = (
+                    detalle_venta.cantidad
+                    * receta_detalle.cantidad
+                )
+
+                acumular(
+                    receta_detalle.insumo,
+                    cantidad,
+                )
+
+        elif receta.momento_consumo == Receta.MomentoConsumo.PREPARACION:
+
+            acumular(
+                variante,
+                detalle_venta.cantidad,
+            )
+
+    elif receta is None and variante.producto.controlar_inventario:
+
+        acumular(
+            variante,
+            detalle_venta.cantidad,
+        )
+
+    # ==========================================
+    # MODIFICADORES
+    # ==========================================
+
+    for modificador in detalle_venta.modificadores.all():
+
+        if modificador.insumo_id is None:
+            continue
+
+        acumular(
+            modificador.insumo,
+            modificador.cantidad_consumida,
+        )
+
+    return dict(consumos)
+
+
+def _detalles_venta_para_consumo(sucursal):
+
+    return (
+        VentaDetalle.objects
+        .filter(
+            venta__sucursal=sucursal,
+            venta__estado=Venta.EstadoVenta.CONFIRMADA,
+        )
+        .select_related(
+            "venta",
+            "variante",
+            "variante__producto",
+            "variante__receta",
+        )
+        .prefetch_related(
+            "variante__receta__detalles__insumo__producto",
+            "modificadores__insumo__producto",
+        )
+    )

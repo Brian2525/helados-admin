@@ -1,3 +1,8 @@
+from django.http import Http404
+import json
+from django.db.models import Prefetch, Q
+
+
 from django.urls import reverse_lazy
 from django.views.generic import (
     DetailView,
@@ -25,8 +30,6 @@ from apps.ventas.services_anulacion import (
 
 
 
-
-
 from .forms import ResumenSemanalForm, VentaDiariaForm, VentaDetalleFormSet, VentaForm, CierreCajaForm 
 from decimal import Decimal, InvalidOperation
 from apps.sucursales.models import Sucursal
@@ -34,11 +37,20 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from apps.core.mixins import SucursalQuerysetMixin, SucursalFormMixin,ModulePermissionMixin, SucursalPermissionMixin, SucursalActivaMixin
 from .services import construir_resumen_semanal
 from .models import Venta, VentaDetalle, CierreDiario
-from apps.inventario.models import InventarioDiario
 from django.utils import timezone
-from apps.inventario.models import VarianteProducto, Producto
+from apps.inventario.models import VarianteProducto, Producto, InventarioDiario, VarianteModificador
 from .forms import POSCobroForm
 from .services import reporte_ventas_periodo, resumen_ventas_dia, generar_venta_diaria, aplicar_promociones_venta, calcular_promociones_carrito
+
+
+from apps.inventario.services_modificadores import (
+    validar_modificadores,
+)
+
+from apps.ventas.models import VentaDetalleModificador
+
+from decimal import InvalidOperation, ROUND_HALF_UP
+
 
 
 
@@ -511,207 +523,19 @@ class VentaAnularView(
 
 
 
-############- POS - PUNTO DE VENTA - #############
 
-class POSNuevaVentaView(LoginRequiredMixin, SucursalPermissionMixin,SucursalActivaMixin,View):
 
-    template_name = "ventas/pos/nueva_venta.html"
 
-    def get_variantes(self):
-        return (
-            VarianteProducto.objects
-            .filter(
-                activo=True,
-                producto__activo=True,
-            )
-            .select_related("producto")
-            .order_by("nombre")
-        )
 
-    def get_productos(self):
 
-        variantes_activas = (
-            VarianteProducto.objects
-            .filter(
-                activo=True,
-                producto__activo=True,
-                 
-            )
-            .order_by("nombre")
-        )
 
-        productos = (
-            Producto.objects
-            .filter(
-                activo=True,
-                registrar_venta_diaria=True,
-            )
-            .prefetch_related(
-                Prefetch(
-                    "variantes_producto",
-                    queryset=variantes_activas,
-                    to_attr="variantes_pos"
-                )
-            )
-            .order_by("nombre")
-        )
+####
 
-        return productos
 
-    def get(self, request):
+class POSCalculoMixin: 
 
-        productos = self.get_productos()
-
-        return render(
-            request,
-            self.template_name,
-            {
-                "productos": productos,
-                "sucursal_activa": request.sucursal_activa,
-                "pos_seccion": "venta",
-            }
-        )
-
-    def post(self, request):
-
-        # ==========================================
-        # SUCURSAL ACTIVA
-        # ==========================================
-
-        sucursal = request.sucursal_activa
-
-
-        # ==========================================
-        # PRODUCTOS
-        # ==========================================
-
-        variantes = self.get_variantes()
-
-        items = []
-
-        total = Decimal("0.00")
-
-
-        for variante in variantes:
-
-            cantidad_str = request.POST.get(
-                f"cantidad_{variante.id}",
-                ""
-            ).strip()
-
-
-            if not cantidad_str:
-                continue
-
-
-            try:
-
-                cantidad = Decimal(
-                    cantidad_str
-                )
-
-            except Exception:
-
-                continue
-
-
-            if cantidad <= 0:
-                continue
-
-
-            precio = variante.precio_venta
-
-            subtotal = (
-                cantidad * precio
-            )
-
-            total += subtotal
-
-
-            items.append({
-
-                "variante_id":
-                    variante.id,
-
-                "producto_nombre":
-                    variante.producto.nombre,
-
-                "variante_nombre":
-                    variante.nombre,
-
-                "cantidad":
-                    str(cantidad),
-
-                "precio_unitario":
-                    str(precio),
-
-                "subtotal":
-                    str(subtotal),
-
-            })
-
-
-        if not items:
-
-            messages.error(
-                request,
-                "Debes capturar al menos un producto."
-            )
-
-            return redirect(
-                "ventas:pos_nueva_venta"
-            )
-
-
-        # ==========================================
-        # VENTA TEMPORAL
-        # ==========================================
-
-        request.session["pos_venta"] = {
-
-            "sucursal_id":
-                sucursal.id,
-
-            "sucursal_nombre":
-                sucursal.nombre,
-
-            "items":
-                items,
-
-            "subtotal":
-                str(total),
-
-            "total":
-                str(total),
-
-        }
-
-
-        return redirect(
-            "ventas:pos_cobro"
-        )
-
-
-
-
-
-class POSCobroView(
-    LoginRequiredMixin,
-    SucursalPermissionMixin,
-    View
-):
-    template_name = "ventas/pos/cobro.html"
-
-    def get_pos_data(self, request):
-        return request.session.get("pos_venta")
-
-
-    # ==========================================================
-    # CALCULAR TOTALES REALES DESDE EL SERVIDOR
-    # ==========================================================
-
+    
     def calcular_totales_pos(self, pos_data):
-        
 
         from apps.promociones.services import (
             calcular_promociones_carrito,
@@ -723,70 +547,9 @@ class POSCobroView(
         subtotal = Decimal("0.00")
 
         # ==========================================
-        # LEER PRODUCTOS DESDE BASE DE DATOS
+        # VALIDAR SUCURSAL
         # ==========================================
 
-        for item in pos_data.get("items", []):
-
-            variante = get_object_or_404(
-                VarianteProducto.objects.select_related(
-                    "producto"
-                ),
-                pk=item["variante_id"],
-                activo=True,
-            )
-
-            cantidad = Decimal(
-                str(item["cantidad"])
-            )
-
-            if cantidad <= 0:
-                continue
-
-            # IMPORTANTE:
-            # Precio obtenido desde BD.
-            # No confiar en el precio de sesión/JS.
-            precio_unitario = (
-                variante.precio_venta
-            )
-
-            subtotal_item = (
-                cantidad
-                * precio_unitario
-            )
-
-            subtotal += subtotal_item
-
-            # Si por alguna razón aparece dos veces
-            # una variante en el carrito,
-            # acumulamos cantidades.
-            cantidades_carrito[
-                variante.id
-            ] = (
-                cantidades_carrito.get(
-                    variante.id,
-                    Decimal("0.00")
-                )
-                + cantidad
-            )
-
-            items_calculados.append({
-                "variante": variante,
-                "variante_id": variante.id,
-                "producto_nombre": (
-                    variante.producto.nombre
-                ),
-                "variante_nombre": (
-                    variante.nombre
-                ),
-                "cantidad": cantidad,
-                "precio_unitario": (
-                    precio_unitario
-                ),
-                "subtotal": subtotal_item,
-            })
-
-        # Obtener sucursal de la venta en proceso
         sucursal_id = pos_data.get("sucursal_id")
 
         sucursal = (
@@ -803,8 +566,160 @@ class POSCobroView(
                 "La sucursal de esta venta no está disponible."
             )
 
-        # Calcular únicamente las promociones
-        # vigentes y elegibles para esta sucursal.
+        # ==========================================
+        # LEER PRODUCTOS
+        # ==========================================
+
+        for item in pos_data.get("items", []):
+
+            variante = get_object_or_404(
+                VarianteProducto.objects.select_related(
+                    "producto"
+                ),
+                pk=item["variante_id"],
+                activo=True,
+                producto__activo=True,
+                producto__tipo__in=["terminado", "ambos"],
+            )
+
+            try:
+                cantidad = Decimal(str(item["cantidad"]))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValidationError(
+                    "La cantidad del producto no es válida."
+                )
+
+            if not cantidad.is_finite() or cantidad <= 0:
+                raise ValidationError(
+                    "La cantidad debe ser mayor que cero."
+                )
+
+            if cantidad > Decimal("99999999.99"):
+                raise ValidationError(
+                    "La cantidad supera el máximo permitido."
+                )
+
+            if cantidad != cantidad.quantize(Decimal("0.01")):
+                raise ValidationError(
+                    "La cantidad admite como máximo dos decimales."
+                )
+
+            # ==========================================
+            # VALIDAR MODIFICADORES
+            # ==========================================
+
+            modificadores_ids = item.get(
+                "modificadores_ids",
+                [],
+            )
+
+            configuraciones = validar_modificadores(
+                variante.id,
+                modificadores_ids,
+            )
+
+            # ==========================================
+            # CALCULAR PRECIO DE LOS EXTRAS
+            # ==========================================
+
+            precio_base = variante.precio_venta
+
+            precio_extras = sum(
+                (
+                    config.precio_extra
+                    for config in configuraciones
+                ),
+                Decimal("0.00"),
+            )
+
+            precio_unitario = (
+                precio_base + precio_extras
+            )
+
+            subtotal_item = (
+                cantidad * precio_unitario
+            ).quantize(
+                Decimal("0.01"),
+                rounding=ROUND_HALF_UP,
+            )
+
+            subtotal += subtotal_item
+
+            # ==========================================
+            # ACUMULAR CANTIDADES PARA PROMOCIONES
+            # ==========================================
+
+            cantidades_carrito[variante.id] = (
+                cantidades_carrito.get(
+                    variante.id,
+                    Decimal("0.00"),
+                )
+                + cantidad
+            )
+
+            # ==========================================
+            # PREPARAR MODIFICADORES HISTÓRICOS
+            # ==========================================
+
+            modificadores_calculados = []
+
+            for config in configuraciones:
+
+                modificador = config.modificador
+
+                modificadores_calculados.append({
+
+                    "modificador": modificador,
+
+                    "nombre": modificador.nombre,
+
+                    "insumo": modificador.insumo,
+
+                    "cantidad_consumida": (
+                        config.cantidad * cantidad
+                    ),
+
+                    "precio_extra": config.precio_extra,
+
+                })
+
+            # ==========================================
+            # PREPARAR DETALLE
+            # ==========================================
+
+            items_calculados.append({
+
+                "variante": variante,
+
+                "variante_id": variante.id,
+
+                "producto_nombre": variante.producto.nombre,
+
+                "variante_nombre": variante.nombre,
+
+                "cantidad": cantidad,
+
+                "precio_base": precio_base,
+
+                "precio_extras": precio_extras,
+
+                "precio_unitario": precio_unitario,
+
+                "subtotal": subtotal_item,
+
+                "modificadores": modificadores_calculados,
+
+            })
+
+        if not items_calculados:
+            raise ValidationError(
+                "No hay productos en el carrito."
+            )
+
+        # ==========================================
+        # CALCULAR PROMOCIONES
+        # ==========================================
+
         resultado_promociones = calcular_promociones_carrito(
             cantidades_carrito=cantidades_carrito,
             fecha=timezone.localdate(),
@@ -813,38 +728,461 @@ class POSCobroView(
 
         descuento = resultado_promociones["descuento_total"]
 
-        descuento = (
-            resultado_promociones[
-                "descuento_total"
-            ])
-
-            
-        
+        if descuento < 0 or descuento > subtotal:
+            raise ValidationError(
+                "El descuento calculado no es válido."
+            )
 
         total = subtotal - descuento
 
-        if total < Decimal("0.00"):
-            total = Decimal("0.00")
-
         return {
+
             "items": items_calculados,
-            "cantidades_carrito":
-                cantidades_carrito,
+
+            "cantidades_carrito": cantidades_carrito,
 
             "subtotal": subtotal,
+
             "descuento": descuento,
+
             "total": total,
 
-            "promociones": (
-                resultado_promociones[
-                    "promociones"
-                ]
-            ),
+            "promociones": resultado_promociones["promociones"],
+
         }
 
+    # ==========================================================
+
+
+
+
+
+############- POS - PUNTO DE VENTA - #############
+
+
+class POSNuevaVentaView(
+    LoginRequiredMixin,
+    SucursalPermissionMixin,
+    SucursalActivaMixin,
+    POSCalculoMixin,
+    View,
+):
+
+    template_name = "ventas/pos/nueva_venta.html"
+
+    def get_variantes(self):
+
+        return (
+            VarianteProducto.objects
+            .filter(
+                activo=True,
+                producto__activo=True,
+                producto__registrar_venta_diaria=True,
+                producto__tipo__in=["terminado", "ambos"],
+            )
+            .select_related("producto")
+            .order_by("nombre")
+        )
+
+    def get_productos(self):
+
+        modificadores = (
+            VarianteModificador.objects
+            .filter(
+                activo=True,
+                modificador__activo=True,
+                modificador__grupo__activo=True,
+            )
+            .filter(
+                Q(modificador__insumo__isnull=True)
+                | Q(
+                    modificador__insumo__activo=True,
+                    modificador__insumo__producto__activo=True,
+                )
+            )
+            .select_related(
+                "modificador",
+                "modificador__grupo",
+                "modificador__insumo",
+            )
+            .order_by(
+                "modificador__grupo__nombre",
+                "modificador__nombre",
+            )
+        )
+
+        variantes_activas = (
+            self.get_variantes()
+            .prefetch_related(
+                Prefetch(
+                    "modificadores_disponibles",
+                    queryset=modificadores,
+                    to_attr="modificadores_pos",
+                )
+            )
+        )
+
+        productos = (
+            Producto.objects
+            .filter(
+                activo=True,
+                registrar_venta_diaria=True,
+                tipo__in=["terminado", "ambos"],
+                variantes_producto__activo=True,
+            )
+            .distinct()
+            .prefetch_related(
+                Prefetch(
+                    "variantes_producto",
+                    queryset=variantes_activas,
+                    to_attr="variantes_pos",
+                )
+            )
+            .order_by("nombre")
+        )
+
+        return productos
+
+    # ==========================================
+    # CONSTRUIR CATÁLOGO PARA JAVASCRIPT
+    # ==========================================
+
+    def construir_catalogo_pos(self, productos):
+
+        catalogo = {}
+
+        for producto in productos:
+
+            variantes = []
+
+            for variante in producto.variantes_pos:
+
+                grupos = {}
+
+                for config in variante.modificadores_pos:
+
+                    modificador = config.modificador
+                    grupo = modificador.grupo
+
+                    if grupo.id not in grupos:
+
+                        grupos[grupo.id] = {
+                            "id": grupo.id,
+                            "nombre": grupo.nombre,
+                            "minimo": grupo.minimo_selecciones,
+                            "maximo": grupo.maximo_selecciones,
+                            "opciones": [],
+                        }
+
+                    grupos[grupo.id]["opciones"].append({
+
+                        "id": modificador.id,
+
+                        "nombre": modificador.nombre,
+
+                        "precio_extra": str(
+                            config.precio_extra
+                        ),
+
+                    })
+
+                variantes.append({
+
+                    "id": variante.id,
+
+                    "nombre": variante.nombre,
+
+                    "precio": str(variante.precio_venta),
+
+                    "imagen": variante.imagen_pos_url,
+
+                    "grupos": list(grupos.values()),
+
+                })
+
+            catalogo[str(producto.id)] = {
+
+                "nombre": producto.nombre,
+
+                "variantes": variantes,
+
+            }
+
+        return catalogo
+
+    # ==========================================
+    # GET
+    # ==========================================
+
+    def get(self, request):
+
+        productos = list(self.get_productos())
+
+        catalogo = self.construir_catalogo_pos(
+            productos
+        )
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "productos": productos,
+                "catalogo_pos": catalogo,
+                "sucursal_activa": request.sucursal_activa,
+                "pos_seccion": "venta",
+            }
+        )
+
+    # ==========================================
+    # LEER Y VALIDAR CARRITO
+    # ==========================================
+
+    def obtener_carrito(self, request):
+
+        try:
+
+            items = json.loads(
+                request.POST.get("items_json", "[]")
+            )
+
+        except (json.JSONDecodeError, TypeError):
+
+            raise ValidationError(
+                "No se pudo interpretar el carrito."
+            )
+
+        if not isinstance(items, list) or not items:
+
+            raise ValidationError(
+                "Debes capturar al menos un producto."
+            )
+
+        if len(items) > 200:
+
+            raise ValidationError(
+                "El carrito supera el límite de líneas."
+            )
+
+        variantes_validas = set(
+            self.get_variantes().values_list(
+                "id",
+                flat=True,
+            )
+        )
+
+        items_validados = []
+
+        for item in items:
+
+            if not isinstance(item, dict):
+
+                raise ValidationError(
+                    "El formato del producto no es válido."
+                )
+
+            variante_id = item.get("variante_id")
+
+            if (
+                type(variante_id) is not int
+                or variante_id not in variantes_validas
+            ):
+
+                raise ValidationError(
+                    "Uno de los productos no está disponible."
+                )
+
+            modificadores_ids = item.get(
+                "modificadores_ids",
+                [],
+            )
+
+            if not isinstance(modificadores_ids, list):
+
+                raise ValidationError(
+                    "Los modificadores no son válidos."
+                )
+
+            items_validados.append({
+
+                "variante_id": variante_id,
+
+                "cantidad": str(
+                    item.get("cantidad", "")
+                ),
+
+                "modificadores_ids": modificadores_ids,
+
+            })
+
+        return items_validados
+
+    # ==========================================
+    # SERIALIZAR PROMOCIONES
+    # ==========================================
+
+    def serializar_promociones(self, promociones):
+
+        return [
+            {
+                "nombre": promo["nombre"],
+
+                "cantidad_aplicaciones": str(
+                    promo["cantidad_aplicaciones"]
+                ),
+
+                "descuento_por_aplicacion": str(
+                    promo["descuento_por_aplicacion"]
+                ),
+
+                "descuento": str(
+                    promo["descuento"]
+                ),
+            }
+            for promo in promociones
+        ]
+
+    # ==========================================
+    # POST
+    # ==========================================
+
+    def post(self, request):
+
+        sucursal = request.sucursal_activa
+
+        es_calculo = (
+            request.POST.get("accion") == "calcular"
+        )
+
+        try:
+
+            items = self.obtener_carrito(request)
+
+            pos_data = {
+
+                "sucursal_id": sucursal.id,
+
+                "sucursal_nombre": sucursal.nombre,
+
+                "items": items,
+
+            }
+
+            calculo = self.calcular_totales_pos(
+                pos_data
+            )
+
+        except (ValidationError, Http404) as exc:
+
+            mensaje = (
+                " ".join(exc.messages)
+                if isinstance(exc, ValidationError)
+                else "Uno de los productos no está disponible."
+            )
+
+            if es_calculo:
+
+                return JsonResponse(
+                    {"error": mensaje},
+                    status=400,
+                )
+
+            messages.error(request, mensaje)
+
+            return redirect(
+                "ventas:pos_nueva_venta"
+            )
+
+        # ==========================================
+        # VISTA PREVIA DE PROMOCIONES
+        # ==========================================
+
+        if es_calculo:
+
+            return JsonResponse({
+
+                "subtotal": str(calculo["subtotal"]),
+
+                "descuento": str(calculo["descuento"]),
+
+                "total": str(calculo["total"]),
+
+                "promociones": self.serializar_promociones(
+                    calculo["promociones"]
+                ),
+
+            })
+
+        # ==========================================
+        # GUARDAR VENTA TEMPORAL
+        # ==========================================
+
+        items_sesion = []
+
+        for item in calculo["items"]:
+
+            items_sesion.append({
+
+                "variante_id": item["variante_id"],
+
+                "producto_nombre": item["producto_nombre"],
+
+                "variante_nombre": item["variante_nombre"],
+
+                "cantidad": str(item["cantidad"]),
+
+                "precio_unitario": str(
+                    item["precio_unitario"]
+                ),
+
+                "subtotal": str(item["subtotal"]),
+
+                "modificadores_ids": [
+                    m["modificador"].id
+                    for m in item["modificadores"]
+                ],
+
+            })
+
+        request.session["pos_venta"] = {
+
+            "sucursal_id": sucursal.id,
+
+            "sucursal_nombre": sucursal.nombre,
+
+            "items": items_sesion,
+
+            "subtotal": str(calculo["subtotal"]),
+
+            "descuento": str(calculo["descuento"]),
+
+            "total": str(calculo["total"]),
+
+        }
+
+        request.session.modified = True
+
+        return redirect(
+            "ventas:pos_cobro"
+        )
+
+
+
+class POSCobroView(
+    LoginRequiredMixin,
+    SucursalPermissionMixin,
+    POSCalculoMixin,
+    View
+):
+    template_name = "ventas/pos/cobro.html"
+
+    def get_pos_data(self, request):
+        return request.session.get("pos_venta")
 
 
     # ==========================================================
+    # CALCULAR TOTALES REALES DESDE EL SERVIDOR
+    # ==========================================================
+
     # GET
     # ==========================================================
 
@@ -869,9 +1207,20 @@ class POSCobroView(
         # RECALCULAR TOTAL REAL
         # ==========================================
 
-        calculo = self.calcular_totales_pos(
-            pos_data
-        )
+        try:
+
+            calculo = self.calcular_totales_pos(pos_data)
+
+        except ValidationError as exc:
+
+            messages.error(
+                request,
+                " ".join(exc.messages),
+            )
+
+            return redirect(
+                "ventas:pos_nueva_venta"
+            )
 
         total = calculo["total"]
 
@@ -936,9 +1285,20 @@ class POSCobroView(
         # RECALCULAR TODO EN SERVIDOR
         # ==========================================
 
-        calculo = self.calcular_totales_pos(
-            pos_data
-        )
+        try:
+
+            calculo = self.calcular_totales_pos(pos_data)
+
+        except ValidationError as exc:
+
+            messages.error(
+                request,
+                " ".join(exc.messages),
+            )
+
+            return redirect(
+                "ventas:pos_nueva_venta"
+            )
 
         subtotal = calculo["subtotal"]
         descuento = calculo["descuento"]
@@ -1133,32 +1493,57 @@ class POSCobroView(
         # CREAR DETALLES
         # ==========================================
 
+        # ==========================================
+        # CREAR DETALLES Y MODIFICADORES
+        # ==========================================
+
         for item in calculo["items"]:
 
-            VentaDetalle.objects.create(
+            detalle = VentaDetalle.objects.create(
 
                 venta=venta,
 
-                variante=item[
-                    "variante"
-                ],
+                variante=item["variante"],
 
-                producto_nombre=item[
-                    "producto_nombre"
-                ],
+                producto_nombre=item["producto_nombre"],
 
-                variante_nombre=item[
-                    "variante_nombre"
-                ],
+                variante_nombre=item["variante_nombre"],
 
-                cantidad=item[
-                    "cantidad"
-                ],
+                cantidad=item["cantidad"],
 
-                precio_unitario=item[
-                    "precio_unitario"
-                ],
+                precio_unitario=item["precio_unitario"],
+
             )
+
+            # ======================================
+            # GUARDAR MODIFICADORES HISTÓRICOS
+            # ======================================
+
+            for modificador in item["modificadores"]:
+
+                registro = VentaDetalleModificador(
+
+                    venta_detalle=detalle,
+
+                    modificador=modificador["modificador"],
+
+                    nombre=modificador["nombre"],
+
+                    insumo=modificador["insumo"],
+
+                    cantidad_consumida=(
+                        modificador["cantidad_consumida"]
+                    ),
+
+                    precio_extra=modificador["precio_extra"],
+
+                )
+
+                registro.full_clean()
+                registro.save()
+
+
+
 
 
         # ==========================================
@@ -1175,6 +1560,16 @@ class POSCobroView(
         # contienen los valores definitivos.
 
         venta.refresh_from_db()
+
+        if (
+            venta.subtotal != subtotal
+            or venta.descuento != descuento
+            or venta.total != total
+        ):
+            raise ValidationError(
+                "Los importes de la venta cambiaron. "
+                "Vuelve a revisar el carrito antes de cobrar."
+            )
 
 
         # ==========================================
@@ -1335,6 +1730,11 @@ class POSVentaExitosaView(SucursalPermissionMixin, LoginRequiredMixin, View):
 
     
 ############ END POS - PUNTO DE VENTA - #############
+###
+###
+
+
+
 
 class POSTransaccionesView(
     LoginRequiredMixin,

@@ -17,6 +17,13 @@ def sidebar_menu(request):
     # Dashboard
     # ============================
 
+    if request.user.is_superuser:
+        menu.append({
+            "titulo": "admin",
+            "icono": "📊",
+            "url": reverse("admin:index"),
+        })
+    
     if request.user.is_superuser or perfil.dashboard:
 
         menu.append({
