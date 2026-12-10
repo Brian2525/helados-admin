@@ -769,6 +769,13 @@ class VarianteModificador(models.Model):
         default=0,
     )
 
+    imagen = models.ImageField(
+        upload_to="modificadores/",
+        blank=True,
+        null=True,
+    )
+    
+
     activo = models.BooleanField(default=True)
 
     class Meta:

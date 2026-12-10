@@ -884,6 +884,12 @@ class POSNuevaVentaView(
                             config.precio_extra
                         ),
 
+                        "imagen": (
+                            config.imagen.url
+                            if config.imagen
+                            else ""
+                        ),
+
                     })
 
                 variantes.append({

@@ -430,8 +430,28 @@ document.addEventListener("DOMContentLoaded", function () {
             for (const opcion of grupo.opciones) {
                 const boton = document.createElement("button");
                 boton.type = "button";
-                boton.className = "border border-gray-300 rounded-lg p-3 text-sm font-semibold";
-                boton.textContent = opcion.nombre + (Number(opcion.precio_extra) ? " +" + formatoMoneda(opcion.precio_extra) : "");
+                boton.className = "flex flex-col items-center justify-center gap-1.5 border border-gray-300 rounded-lg p-2 text-sm font-semibold text-center touch-manipulation hover:border-blue-500 min-h-[64px]";
+
+                if (opcion.imagen) {
+                    const imagen = document.createElement("img");
+                    imagen.src = opcion.imagen;
+                    imagen.alt = "";
+                    imagen.loading = "lazy";
+                    imagen.className = "w-full h-20 object-contain rounded-md";
+                    imagen.addEventListener("error", () => imagen.remove(), { once: true });
+                    boton.appendChild(imagen);
+                }
+
+                const nombre = document.createElement("span");
+                nombre.textContent = opcion.nombre;
+                boton.appendChild(nombre);
+
+                if (Number(opcion.precio_extra) > 0) {
+                    const precio = document.createElement("span");
+                    precio.className = "text-xs text-blue-700";
+                    precio.textContent = "+" + formatoMoneda(opcion.precio_extra);
+                    boton.appendChild(precio);
+                }
                 boton.setAttribute("aria-pressed", "false");
                 botones.set(opcion.id, boton);
                 boton.addEventListener("click", () => {
