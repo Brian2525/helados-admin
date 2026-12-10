@@ -1770,7 +1770,7 @@ class POSTransaccionesView(
                 "usuario",
             )
             .prefetch_related(
-                "detalles",
+                "detalles__modificadores",
                 "detalles__variante",
             )
             .order_by("-fecha_hora")

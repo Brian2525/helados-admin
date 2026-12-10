@@ -513,8 +513,13 @@ Resumen del día
                                     mt-0.5
                                 "
                             >
-                                Total vendido
-                            </div>
+                                {% if producto.es_topping %}
+                                    Independientes y modificadores
+                                {% else %}
+                                    Total vendido
+                                {% endif %}
+
+                                        </div>
 
                         </div>
 
@@ -552,54 +557,81 @@ Resumen del día
 
                 <div class="divide-y divide-gray-100">
 
-                    {% for variante in producto.variantes %}
+                   {% for variante in producto.variantes %}
 
-                        <div
-                            class="
-                                flex
-                                items-center
-                                justify-between
+                        <div class="
+                            flex
+                            items-center
+                            justify-between
+                            gap-4
+                            px-5
+                            py-3
+                        ">
 
-                                px-5
-                                py-3
-                            "
-                        >
+                            <div class="flex items-center gap-3">
 
-                            <div
-                                class="
-                                    flex
-                                    items-center
-                                    gap-3
-                                "
-                            >
+                                <div class="
+                                    w-2
+                                    h-2
+                                    rounded-full
+                                    bg-gray-300
+                                "></div>
 
-                                <div
-                                    class="
-                                        w-2
-                                        h-2
-                                        rounded-full
-                                        bg-gray-300
-                                    "
-                                ></div>
+                                <div>
 
-                                <span
-                                    class="
-                                        text-gray-600
-                                    "
-                                >
-                                    {{ variante.nombre }}
-                                </span>
+                                    <div class="font-medium text-gray-700">
+
+                                        {{ variante.nombre }}
+
+                                    </div>
+
+                                    {% if producto.es_topping %}
+
+                                        <div class="
+                                            flex
+                                            flex-wrap
+                                            gap-x-3
+                                            gap-y-1
+                                            mt-1
+                                            text-xs
+                                        ">
+
+                                            <span class="text-gray-500">
+
+                                                Independiente:
+
+                                                <span class="font-semibold">
+
+                                                    {{ variante.cantidad_independiente|floatformat:"-2" }}
+
+                                                </span>
+
+                                            </span>
+
+                                            <span class="text-[#0098CE]">
+
+                                                Modificador:
+
+                                                <span class="font-semibold">
+
+                                                    {{ variante.cantidad_modificador|floatformat:"-2" }}
+
+                                                </span>
+
+                                            </span>
+
+                                        </div>
+
+                                    {% endif %}
+
+                                </div>
 
                             </div>
 
+                            <div class="font-bold text-gray-900">
 
-                            <div
-                                class="
-                                    font-bold
-                                    text-gray-900
-                                "
-                            >
                                 {{ variante.cantidad|floatformat:"-2" }}
+
                             </div>
 
                         </div>

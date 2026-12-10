@@ -4,12 +4,15 @@ from decimal import Decimal
 from datetime import timedelta
 from apps.ventas.models import VentaDiaria, ResumenSemanal, Venta, VentaDetalle
 from apps.sucursales.models import Sucursal
+from apps.inventario.models import Producto
 from django.db.models.functions import Coalesce
 from django.db import transaction
 from django.utils import timezone
 from apps.promociones.services import (
     calcular_promociones_carrito,
 )
+from django.db.models import Q
+
 from .models import VentaPromocion, Venta
 from django.db.models import (
     Sum,
@@ -17,7 +20,9 @@ from django.db.models import (
     Avg,
 )
 from datetime import datetime, time, timedelta
+from collections import defaultdict
 
+from apps.ventas.models import VentaDetalleModificador
 
 
 
@@ -301,6 +306,283 @@ def productos_vendidos_periodo(
 
 
 
+def toppings_vendidos_periodo(
+    sucursal,
+    fecha_inicio,
+    fecha_fin,
+):
+
+    toppings = {}
+
+    # ==========================================
+    # IDENTIFICAR PRODUCTO COMERCIAL TOPPING
+    # ==========================================
+
+    producto_topping = Producto.objects.get(
+        nombre__iexact="Topping"
+    )
+
+    # ==========================================
+    # CONFIGURACIÓN COMERCIAL DE JARABES
+    # ==========================================
+
+    jarabes = {
+
+        19: "Hershey's fresa",
+
+        20: "Hershey's chocolate",
+
+    }
+
+    # ==========================================
+    # FUNCIÓN AUXILIAR
+    # ==========================================
+
+    def obtener_topping(variante, es_jarabe=False):
+
+        variante_id = variante.id
+
+        if variante_id not in toppings:
+
+            nombre = (
+                jarabes[variante_id]
+                if es_jarabe
+                else variante.nombre
+            )
+
+            toppings[variante_id] = {
+
+                "variante_id": variante_id,
+
+                "producto_id": producto_topping.id,
+
+                "producto_nombre": producto_topping.nombre,
+
+                "nombre": nombre,
+
+                "cantidad_independiente": Decimal("0.00"),
+
+                "cantidad_modificador": Decimal("0.00"),
+
+                "cantidad": Decimal("0.00"),
+
+            }
+
+        return toppings[variante_id]
+
+    # ==========================================
+    # 1. TOPPINGS VENDIDOS INDEPENDIENTEMENTE
+    # ==========================================
+
+    detalles = (
+        VentaDetalle.objects
+        .filter(
+            venta__sucursal=sucursal,
+            venta__fecha_hora__date__range=(
+                fecha_inicio,
+                fecha_fin,
+            ),
+            venta__estado=Venta.EstadoVenta.CONFIRMADA,
+            variante__producto=producto_topping,
+        )
+        .select_related(
+            "variante",
+            "variante__producto",
+        )
+    )
+
+    for detalle in detalles:
+
+        topping = obtener_topping(
+            detalle.variante
+        )
+
+        topping["cantidad_independiente"] += (
+            detalle.cantidad
+        )
+
+    # ==========================================
+    # 2. TOPPINGS VENDIDOS COMO MODIFICADORES
+    # ==========================================
+
+    modificadores = (
+        VentaDetalleModificador.objects
+        .filter(
+            venta_detalle__venta__sucursal=sucursal,
+            venta_detalle__venta__fecha_hora__date__range=(
+                fecha_inicio,
+                fecha_fin,
+            ),
+            venta_detalle__venta__estado=(
+                Venta.EstadoVenta.CONFIRMADA
+            ),
+        )
+        .filter(
+
+            # Toppings sólidos.
+
+            Q(
+                insumo__producto=producto_topping
+            )
+
+            |
+
+            # Jarabes vendidos como extras de pago.
+
+            Q(
+                insumo_id__in=jarabes.keys(),
+                precio_extra__gt=0,
+            )
+
+        )
+        .select_related(
+            "venta_detalle",
+            "insumo",
+            "insumo__producto",
+        )
+    )
+
+    for modificador in modificadores:
+
+        es_jarabe = (
+            modificador.insumo_id in jarabes
+        )
+
+        topping = obtener_topping(
+            modificador.insumo,
+            es_jarabe=es_jarabe,
+        )
+
+        if es_jarabe:
+
+            # Contabilizar porciones vendidas,
+            # no cantidades de inventario.
+
+            cantidad = (
+                modificador.venta_detalle.cantidad
+            )
+
+        else:
+
+            # Los toppings sólidos se controlan
+            # por bolsas individuales.
+
+            cantidad = (
+                modificador.cantidad_consumida
+            )
+
+        topping["cantidad_modificador"] += cantidad
+
+    # ==========================================
+    # 3. CALCULAR TOTALES
+    # ==========================================
+
+    for topping in toppings.values():
+
+        topping["cantidad"] = (
+
+            topping["cantidad_independiente"]
+
+            + topping["cantidad_modificador"]
+
+        )
+
+    return sorted(
+        toppings.values(),
+        key=lambda topping: topping["nombre"],
+    )
+
+
+
+
+
+
+
+def integrar_toppings_reporte(productos, toppings):
+
+    productos_por_id = {
+        producto["producto_id"]: producto
+        for producto in productos
+    }
+
+    for topping in toppings:
+
+        producto_id = topping["producto_id"]
+
+        if producto_id not in productos_por_id:
+
+            producto = {
+
+                "producto_id": producto_id,
+
+                "nombre": topping["producto_nombre"],
+
+                "cantidad": Decimal("0.00"),
+
+                "variantes": [],
+
+            }
+
+            productos.append(producto)
+
+            productos_por_id[producto_id] = producto
+
+        producto = productos_por_id[producto_id]
+
+        producto["es_topping"] = True
+
+        producto["variantes"] = [
+            variante
+            for variante in producto["variantes"]
+            if variante["variante_id"] != topping["variante_id"]
+        ]
+
+        producto["variantes"].append({
+
+            "variante_id": topping["variante_id"],
+
+            "nombre": topping["nombre"],
+
+            "cantidad": topping["cantidad"],
+
+            "cantidad_independiente": (
+                topping["cantidad_independiente"]
+            ),
+
+            "cantidad_modificador": (
+                topping["cantidad_modificador"]
+            ),
+
+        })
+
+    # ==========================================
+    # RECALCULAR TOTALES DE TOPPINGS
+    # ==========================================
+
+    for producto in productos:
+
+        if not producto.get("es_topping"):
+            continue
+
+        producto["cantidad"] = sum(
+            (
+                variante["cantidad"]
+                for variante in producto["variantes"]
+            ),
+            Decimal("0.00"),
+        )
+
+        producto["variantes"].sort(
+            key=lambda variante: variante["nombre"]
+        )
+
+    return sorted(
+        productos,
+        key=lambda producto: producto["nombre"],
+    )
+
+
+
 def reporte_ventas_periodo(
     sucursal,
     fecha_inicio,
@@ -319,24 +601,59 @@ def reporte_ventas_periodo(
         fecha_fin,
     )
 
+    # ==========================================
+    # UNIDADES VENDIDAS DIRECTAMENTE
+    # ==========================================
 
     total_unidades = sum(
         (
             producto["cantidad"]
             for producto in productos
         ),
-        Decimal("0")
+        Decimal("0.00"),
     )
 
+    # ==========================================
+    # TOPPINGS INDEPENDIENTES Y MODIFICADORES
+    # ==========================================
+
+    toppings = toppings_vendidos_periodo(
+        sucursal,
+        fecha_inicio,
+        fecha_fin,
+    )
+
+    total_toppings_modificadores = sum(
+        (
+            topping["cantidad_modificador"]
+            for topping in toppings
+        ),
+        Decimal("0.00"),
+    )
+
+    productos = integrar_toppings_reporte(
+        productos,
+        toppings,
+    )
+
+    # ==========================================
+    # REPORTE FINAL
+    # ==========================================
 
     return {
+
         **resumen,
 
-        "total_unidades":
-            total_unidades,
+        "total_unidades": total_unidades,
 
-        "productos":
-            productos,
+        "total_toppings_modificadores": (
+            total_toppings_modificadores
+        ),
+
+        "productos": productos,
+
+        "toppings": toppings,
+
     }
 
 

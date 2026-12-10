@@ -104,21 +104,64 @@ Transacciones
 
                         {% for detalle in venta.detalles.all %}
 
-                            <div class="text-sm text-gray-600">
-                                {{ detalle.cantidad|floatformat:"-2" }}
-                                ×
-                                {{ detalle.producto_nombre }}
+    <div class="mt-2">
 
-                                {% if detalle.variante_nombre %}
-                                    · {{ detalle.variante_nombre }}
-                                {% endif %}
+        <!-- PRODUCTO -->
+        <div class="text-sm text-gray-600">
 
-                                <span class="text-gray-400">
-                                    · ${{ detalle.subtotal|floatformat:2 }}
-                                </span>
-                            </div>
+            {{ detalle.cantidad|floatformat:"-2" }}
+            ×
+            {{ detalle.producto_nombre }}
 
-                        {% endfor %}
+            {% if detalle.variante_nombre %}
+                · {{ detalle.variante_nombre }}
+            {% endif %}
+
+            <span class="text-gray-400">
+                · ${{ detalle.subtotal|floatformat:2 }}
+            </span>
+
+        </div>
+
+        <!-- MODIFICADORES -->
+        {% if detalle.modificadores.all %}
+
+            <div class="
+                ml-3
+                mt-1
+                pl-3
+                border-l-2
+                border-[#9FDDED]
+                space-y-0.5
+            ">
+
+                {% for modificador in detalle.modificadores.all %}
+
+                    <div class="flex flex-wrap items-center gap-1 text-xs">
+
+                        <span class="font-medium text-[#0098CE]">
+                            {{ modificador.nombre }}
+                        </span>
+
+                        {% if modificador.precio_extra > 0 %}
+
+                            <span class="text-gray-500">
+                                (+${{ modificador.precio_extra|floatformat:2 }} c/u)
+                            </span>
+
+                        {% endif %}
+
+                    </div>
+
+                {% endfor %}
+
+            </div>
+
+        {% endif %}
+
+    </div>
+
+{% endfor %}
 
 
 
