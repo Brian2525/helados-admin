@@ -1,4 +1,11 @@
 from django.urls import reverse
+from apps.sucursales.acceso import (
+    EMPRESA_ACTIVA,
+    empresa_activa,
+    empresas_administrables,
+    empresas_del_usuario,
+    sucursales_del_usuario,
+)
 
 
 def sidebar_menu(request):
@@ -6,10 +13,11 @@ def sidebar_menu(request):
     if not request.user.is_authenticated:
         return {"sidebar_menu": []}
 
-    if request.user.is_superuser:
-        perfil = None
-    else:
-        perfil = request.user.perfil
+    perfil = getattr(request.user, "perfil", None)
+    empresa = empresa_activa(request)
+    empresas = list(empresas_del_usuario(request.user).order_by("nombre", "pk"))
+    sin_empresa = sucursales_del_usuario(request.user).filter(empresa__isnull=True).exists()
+    administra_empresa = empresa is not None and empresas_administrables(request.user).filter(pk=empresa.pk).exists()
 
     menu = []
 
@@ -24,7 +32,7 @@ def sidebar_menu(request):
             "url": reverse("admin:index"),
         })
     
-    if request.user.is_superuser or perfil.dashboard:
+    if request.user.is_superuser or getattr(perfil, "dashboard", False):
 
         menu.append({
             "titulo": "Dashboard",
@@ -35,7 +43,7 @@ def sidebar_menu(request):
     # ============================
     # Finanzas
     # ============================
-    if request.user.is_superuser or perfil.finanzas:
+    if request.user.is_superuser or getattr(perfil, "finanzas", False):
 
         menu.append({
             "titulo": "Compromisos de pago",
@@ -44,7 +52,7 @@ def sidebar_menu(request):
     
 
 
-    if request.user.is_superuser or perfil.finanzas:
+    if request.user.is_superuser or getattr(perfil, "finanzas", False):
         
             menu.append({
                     "titulo": "Cuentas por pagar",
@@ -57,7 +65,7 @@ def sidebar_menu(request):
         # Servicios
         # ============================
 
-    if request.user.is_superuser or perfil.administracion:
+    if request.user.is_superuser or getattr(perfil, "administracion", False):
 
             menu.append({
                 "titulo": "Servicios",
@@ -91,7 +99,7 @@ def sidebar_menu(request):
     # 
     # 
     # 
-    if request.user.is_superuser or perfil.administracion:
+    if request.user.is_superuser or getattr(perfil, "administracion", False):
 
         menu.append({
             "titulo": "Reportes",
@@ -115,25 +123,10 @@ def sidebar_menu(request):
         
                 
 
-    if request.user.is_superuser or perfil.administracion:
-
-        menu.append({
-
-            "titulo": "Sucursales",
-            "icono": "👥",
-
-            "submenu": [
-                 
-                 {
-                    "titulo": "Todas",
-                    "url": reverse("sucursales:list"),
-                },
-
-            
-
-            ]
-
-        })
+    administracion = [{"titulo": "Empresas", "url": reverse("sucursales:empresas")}]
+    if administra_empresa or (empresa is None and (request.user.is_superuser or getattr(perfil, "administracion", False))):
+        administracion.append({"titulo": "Sucursales", "url": reverse("sucursales:list")})
+    menu.append({"titulo": "Administración", "submenu": administracion})
 
 
 
@@ -145,7 +138,7 @@ def sidebar_menu(request):
     
 
 
-    if request.user.is_superuser or perfil.inventario or perfil.ventas:
+    if request.user.is_superuser or getattr(perfil, "inventario", False) or getattr(perfil, "ventas", False):
     
             menu.append({
     
@@ -178,7 +171,7 @@ def sidebar_menu(request):
     # Inventario
     # ============================
 
-    if request.user.is_superuser or perfil.inventario :
+    if request.user.is_superuser or getattr(perfil, "inventario", False) :
 
         menu.append({
 
@@ -230,7 +223,7 @@ def sidebar_menu(request):
     # Finanzas
     # ============================
 
-    if request.user.is_superuser or perfil.finanzas or perfil.gastos:
+    if request.user.is_superuser or getattr(perfil, "finanzas", False) or getattr(perfil, "gastos", False):
 
         menu.append({
 
@@ -267,7 +260,7 @@ def sidebar_menu(request):
     # Nómina
     # ============================
 
-    if request.user.is_superuser or perfil.nomina:
+    if request.user.is_superuser or getattr(perfil, "nomina", False):
 
         menu.append({
 
@@ -296,5 +289,9 @@ def sidebar_menu(request):
         })
 
     return {
-        "sidebar_menu": menu
+        "sidebar_menu": menu,
+        "empresa_activa": empresa,
+        "empresas_disponibles": empresas,
+        "puede_operar_sin_empresa": sin_empresa,
+        "modo_sin_empresa": EMPRESA_ACTIVA in request.session and request.session[EMPRESA_ACTIVA] is None,
     }

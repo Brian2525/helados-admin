@@ -1,5 +1,6 @@
 from django.urls import reverse_lazy
-from django.db.models import Q
+from django.http import Http404
+from django.core.exceptions import PermissionDenied
 from django.views.generic import (
     ListView,
     CreateView,
@@ -7,12 +8,16 @@ from django.views.generic import (
     DeleteView,
 )
 
-from .models import Sucursal
+from .acceso import (
+    EMPRESA_ACTIVA,
+    empresa_activa,
+    empresas_administrables,
+    empresas_del_usuario,
+    sucursales_del_usuario,
+)
+from .models import Empresa, Sucursal
 from .forms import SucursalForm
 from django.contrib.auth.mixins import LoginRequiredMixin
-from django.contrib.auth.decorators import login_required
-from django.utils.decorators import method_decorator
-from django.urls import reverse
 from django.views import View
 
 from django.contrib import messages
@@ -20,30 +25,100 @@ from django.contrib import messages
 from django.shortcuts import render, redirect, get_object_or_404
 
 
-from apps.core.mixins import SucursalQuerysetMixin, SucursalFormMixin,ModulePermissionMixin, SucursalPermissionMixin, SucursalActivaMixin
+from apps.core.mixins import SucursalPermissionMixin, SucursalActivaMixin
 
-@method_decorator(login_required, name="dispatch")
-class SucursalListView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequiredMixin, ListView):
+
+class EmpresaListView(LoginRequiredMixin, ListView):
+    template_name = "sucursales/empresas.html"
+    context_object_name = "empresas"
+
+    def get_queryset(self):
+        return empresas_administrables(self.request.user).order_by("nombre", "pk")
+
+
+class EmpresaCreateView(LoginRequiredMixin, CreateView):
+    model = Empresa
+    fields = ["nombre"]
+    template_name = "sucursales/empresa_form.html"
+    success_url = reverse_lazy("sucursales:empresas")
+
+    def form_valid(self, form):
+        form.instance.propietario = self.request.user
+        return super().form_valid(form)
+
+
+class CambiarEmpresaView(LoginRequiredMixin, View):
+    def post(self, request):
+        empresa_id = request.POST.get("empresa", "")
+        origen = request.POST.get("origen", "")
+        desde_pos = origen == "pos"
+        if empresa_id == "sin_empresa":
+            if not sucursales_del_usuario(request.user).filter(empresa__isnull=True).exists():
+                raise Http404
+            empresa = None
+        else:
+            if not empresa_id.isascii() or not empresa_id.isdecimal() or len(empresa_id) > 19:
+                raise Http404
+            empresa = get_object_or_404(empresas_del_usuario(request.user), pk=empresa_id)
+
+        destino = {
+            "pos": "sucursales:seleccionar_sucursal",
+            "administracion": "sucursales:list",
+        }.get(origen, "inicio")
+        if EMPRESA_ACTIVA in request.session and request.session[EMPRESA_ACTIVA] == (empresa.pk if empresa else None):
+            if desde_pos:
+                destino = "ventas:pos_nueva_venta"
+            return redirect(destino)
+
+        if request.session.get("pos_venta") and request.POST.get("descartar_venta") != "1":
+            return render(request, "sucursales/confirmar_empresa.html", {
+                "empresa_destino": empresa,
+                "empresa_id": empresa_id,
+                "origen": origen,
+            })
+
+        request.session.pop("pos_venta", None)
+        request.session.pop("sucursal_activa_id", None)
+        request.session[EMPRESA_ACTIVA] = empresa.pk if empresa else None
+        return redirect(destino)
+
+class AdministrarSucursalesMixin(LoginRequiredMixin):
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated:
+            self.empresa = empresa_activa(request)
+            if self.empresa:
+                permitido = empresas_administrables(request.user).filter(pk=self.empresa.pk).exists()
+            else:
+                perfil = getattr(request.user, "perfil", None)
+                permitido = request.user.is_superuser or getattr(perfil, "administracion", False)
+            if not permitido:
+                raise PermissionDenied
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_queryset(self):
+        return sucursales_del_usuario(self.request.user).filter(empresa=self.empresa)
+
+
+class SucursalListView(AdministrarSucursalesMixin, ListView):
     model = Sucursal
     template_name = "sucursales/list.html"
     context_object_name = "sucursales"
-    module_permission = "administracion"
 
 
 
-class SucursalCreateView(ModulePermissionMixin,LoginRequiredMixin, CreateView):
+class SucursalCreateView(AdministrarSucursalesMixin, CreateView):
     model = Sucursal
     form_class = SucursalForm
     template_name = "sucursales/form.html"
     success_url = reverse_lazy("sucursales:list")
-    module_permission = "administracion"
 
 
     def form_valid(self, form):
-        form.instance.propietario = self.request.user
+        form.instance.empresa = self.empresa
+        form.instance.propietario = self.empresa.propietario if self.empresa else self.request.user
 
         if Sucursal.objects.filter(
-            propietario=self.request.user,
+            propietario=form.instance.propietario,
             nombre=form.instance.nombre,
         ).exists():
             form.add_error(
@@ -58,20 +133,18 @@ class SucursalCreateView(ModulePermissionMixin,LoginRequiredMixin, CreateView):
 
 
 
-class SucursalUpdateView(ModulePermissionMixin, SucursalFormMixin, LoginRequiredMixin, UpdateView):
+class SucursalUpdateView(AdministrarSucursalesMixin, UpdateView):
     model = Sucursal
     form_class = SucursalForm
     template_name = "sucursales/form.html"
     success_url = reverse_lazy("sucursales:list")
-    module_permission = "administracion"
 
 
 
-class SucursalDeleteView(ModulePermissionMixin, LoginRequiredMixin, DeleteView):
+class SucursalDeleteView(AdministrarSucursalesMixin, DeleteView):
     model = Sucursal
     template_name = "sucursales/delete.html"
     success_url = reverse_lazy("sucursales:list")
-    module_permission = "administracion"
 
 
 
@@ -86,7 +159,8 @@ class SeleccionarSucursalView(LoginRequiredMixin,SucursalPermissionMixin,View):
         sucursales = (
             self.get_sucursales_usuario()
             .filter(activa=True)
-            .order_by("nombre")
+            .select_related("empresa")
+            .order_by("empresa__nombre", "nombre")
         )
 
         return render(
@@ -128,6 +202,8 @@ class SeleccionarSucursalView(LoginRequiredMixin,SucursalPermissionMixin,View):
         request.session[
             "sucursal_activa_id"
         ] = sucursal.id
+        if sucursal.empresa_id:
+            request.session[EMPRESA_ACTIVA] = sucursal.empresa_id
 
         messages.success(
             request,

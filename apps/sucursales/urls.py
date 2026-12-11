@@ -1,6 +1,9 @@
 from django.urls import path
 
 from .views import (
+    CambiarEmpresaView,
+    EmpresaCreateView,
+    EmpresaListView,
     SucursalListView,
     SucursalCreateView,
     SucursalUpdateView,
@@ -12,6 +15,9 @@ from .views import (
 app_name = "sucursales"
 
 urlpatterns = [
+    path("empresas/", EmpresaListView.as_view(), name="empresas"),
+    path("empresas/crear/", EmpresaCreateView.as_view(), name="empresa_create"),
+    path("empresas/cambiar/", CambiarEmpresaView.as_view(), name="cambiar_empresa"),
     path( "",SucursalListView.as_view(),name="list"),
 
     path("crear/",SucursalCreateView.as_view(),name="create"),

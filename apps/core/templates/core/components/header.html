@@ -1,6 +1,6 @@
 <header class="bg-white shadow border-b">
 
-    <div class="px-8 py-4 flex justify-between items-center">
+    <div class="flex items-center justify-between gap-2 px-3 py-4 sm:px-8">
 
         
 <div class="flex items-center gap-4">
@@ -35,7 +35,7 @@
             {% endblock %}
         </h2>
 
-        <p class="mt-1 text-sm text-slate-500">
+        <p class="mt-1 hidden text-sm text-slate-500 sm:block">
             Bienvenido al sistema ERP
         </p>
     </div>
@@ -43,51 +43,69 @@
 </div>
 
 
-        <div class="flex items-center gap-4">
-
-            <div class="text-right">
-
-                <p class="font-semibold text-slate-700">
-
-                    {{ request.user }}
-
-                </p>
-
-                {% if request.user.is_superuser %}
-
-                    <span class="text-xs bg-red-100 text-red-700 px-2 py-1 rounded-full">
-
-                        Super Administrador
-
+        {% if request.user.is_authenticated %}
+        <details id="selector-empresa" class="relative">
+            <summary class="flex cursor-pointer list-none items-center gap-3 rounded-lg p-2 text-right hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-700 [&::-webkit-details-marker]:hidden">
+                <span class="min-w-0">
+                    <span class="block max-w-[7rem] truncate font-semibold text-slate-800 sm:max-w-[12rem]">
+                        {% if empresa_activa %}{{ empresa_activa.nombre }}{% elif modo_sin_empresa %}Sucursales sin empresa{% else %}Seleccionar empresa{% endif %}
                     </span>
-
-                {% elif request.user.is_staff %}
-
-                    <span class="text-xs bg-blue-100 text-blue-700 px-2 py-1 rounded-full">
-
-                        Administrador
-
-                    </span>
-
-                {% else %}
-
-                    <span class="text-xs bg-green-100 text-green-700 px-2 py-1 rounded-full">
-
-                        Usuario
-
-                    </span>
-
-                {% endif %}
-
+                    <span class="block max-w-[7rem] truncate text-sm text-slate-500 sm:max-w-[12rem]">{{ request.user.get_full_name|default:request.user.username }}</span>
+                </span>
+                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-800 font-bold text-white" aria-hidden="true">
+                    {{ request.user.username|first|upper }}
+                </span>
+                <svg class="h-4 w-4 shrink-0 text-slate-500" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="m6 9 6 6 6-6" />
+                </svg>
+            </summary>
+            <div class="absolute right-0 z-50 mt-2 max-h-80 w-64 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
+                <form method="post" action="{% url 'sucursales:cambiar_empresa' %}" id="cambiar-empresa-form">
+                    {% csrf_token %}
+                    <input type="hidden" name="origen" value="{{ origen_empresa|default:'panel' }}">
+                    {% for empresa in empresas_disponibles %}
+                        <button type="submit" name="empresa" value="{{ empresa.pk }}"
+                                class="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-100"
+                                {% if empresa == empresa_activa %}aria-current="true" disabled{% endif %}>
+                            {{ empresa.nombre }}
+                            {% if empresa == empresa_activa %}<span aria-hidden="true">✓</span>{% endif %}
+                        </button>
+                    {% empty %}
+                        {% if not puede_operar_sin_empresa %}<p class="px-3 py-2 text-sm text-slate-500">Todavía no tienes empresas.</p>{% endif %}
+                    {% endfor %}
+                    {% if puede_operar_sin_empresa %}
+                        <button type="submit" name="empresa" value="sin_empresa"
+                                class="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-100"
+                                {% if modo_sin_empresa %}aria-current="true" disabled{% endif %}>
+                            Sucursales sin empresa
+                            {% if modo_sin_empresa %}<span aria-hidden="true">✓</span>{% endif %}
+                        </button>
+                    {% endif %}
+                </form>
             </div>
+        </details>
+        <script>
+            (() => {
+                const selector = document.getElementById("selector-empresa");
+                const boton = selector.querySelector("summary");
 
-            <div class="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center text-white font-bold">
+                document.addEventListener("click", (event) => {
+                    if (selector.open && !selector.contains(event.target)) {
+                        selector.open = false;
+                    }
+                }, { capture: true });
 
-                {{ request.user.username|first|upper }}
-
-            </div>
-
-        </div>
+                selector.addEventListener("keydown", (event) => {
+                    if (event.key === "Escape" && selector.open) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        selector.open = false;
+                        boton.focus();
+                    }
+                });
+            })();
+        </script>
+        {% endif %}
 
     </div>
 

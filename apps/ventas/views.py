@@ -1061,6 +1061,10 @@ class POSNuevaVentaView(
 
         try:
 
+            sucursal_del_carrito = request.POST.get("sucursal_id")
+            if sucursal_del_carrito is not None and sucursal_del_carrito != str(sucursal.pk):
+                raise ValidationError("La sucursal cambió. Abre una nueva venta para continuar.")
+
             items = self.obtener_carrito(request)
 
             pos_data = {

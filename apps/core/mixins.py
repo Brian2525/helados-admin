@@ -1,5 +1,4 @@
-from django.db.models import Q
-from apps.sucursales.models import Sucursal
+from apps.sucursales.acceso import EMPRESA_ACTIVA, sucursales_en_contexto
 from apps.compras.models import Proveedor
 from django.shortcuts import redirect
 from django.core.exceptions import PermissionDenied
@@ -11,20 +10,11 @@ class SucursalPermissionMixin:
     sucursal_lookup = "sucursal"
 
     def get_sucursales_usuario(self):
-        if self.request.user.is_superuser:
-            return Sucursal.objects.all()
-
-        return (
-            Sucursal.objects.filter(
-                Q(propietario=self.request.user) |
-                Q(usuarios=self.request.user)
-            ).distinct()
-        )
+        return sucursales_en_contexto(self.request)
 
     def filtrar_por_sucursal_usuario(self, queryset):
-        if self.request.user.is_superuser:
+        if self.request.user.is_superuser and EMPRESA_ACTIVA not in self.request.session:
             return queryset
-
         sucursales = self.get_sucursales_usuario()
 
         return queryset.filter(
@@ -41,17 +31,7 @@ class SucursalPermissionMixin:
 class SucursalQuerysetMixin(SucursalPermissionMixin):
 
     def get_queryset(self):
-        qs = super().get_queryset()
-
-        if self.request.user.is_superuser:
-            return qs
-
-        return qs.filter(
-            **{
-                f"{self.sucursal_lookup}__in":
-                    self.get_sucursales_usuario()
-            }
-        )
+        return self.filtrar_por_sucursal_usuario(super().get_queryset())
 
 class SucursalFormMixin(SucursalPermissionMixin):
 

@@ -4,9 +4,32 @@ from django.db import models
 from django.contrib.auth.models import User
 
 
+class Empresa(models.Model):
+    nombre = models.CharField(max_length=100)
+    propietario = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="empresas_propias",
+    )
+
+    class Meta:
+        ordering = ["nombre"]
+        verbose_name = "Empresa"
+        verbose_name_plural = "Empresas"
+
+    def __str__(self):
+        return self.nombre
 
 
 class Sucursal(models.Model):
+
+    empresa = models.ForeignKey(
+        Empresa,
+        on_delete=models.SET_NULL,
+        related_name="sucursales",
+        blank=True,
+        null=True,
+    )
 
     propietario = models.ForeignKey(
     User,

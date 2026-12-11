@@ -7,7 +7,7 @@
     <div class="flex justify-between items-center mb-6">
 
         <h1 class="text-3xl font-bold">
-            Sucursales
+            Sucursales{% if empresa_activa %} · {{ empresa_activa.nombre }}{% endif %}
         </h1>
 
         <a

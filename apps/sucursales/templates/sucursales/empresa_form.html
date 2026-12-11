@@ -1,0 +1,18 @@
+{% extends "core/base_dashboard.html" %}
+{% block title %}Nueva empresa{% endblock %}
+{% block content %}
+<form method="post" class="mx-auto max-w-lg space-y-5 rounded-xl border border-slate-200 bg-white p-6">
+    {% csrf_token %}
+    <h1 class="text-2xl font-bold text-slate-900">Nueva empresa</h1>
+    {{ form.non_field_errors }}
+    <div>
+        <label for="{{ form.nombre.id_for_label }}" class="mb-1 block font-medium">Nombre</label>
+        <div class="[&_input]:w-full [&_input]:rounded-lg [&_input]:border [&_input]:border-slate-300 [&_input]:p-2">{{ form.nombre }}</div>
+        {{ form.nombre.errors }}
+    </div>
+    <div class="flex items-center justify-end gap-4">
+        <a href="{% url 'sucursales:empresas' %}" class="text-slate-700">Cancelar</a>
+        <button class="rounded-lg bg-sky-700 px-4 py-2 text-white">Crear empresa</button>
+    </div>
+</form>
+{% endblock %}

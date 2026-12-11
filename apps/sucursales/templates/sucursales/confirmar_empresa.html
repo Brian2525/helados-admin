@@ -1,0 +1,15 @@
+{% extends "core/base_pos.html" %}
+{% block title %}Cambiar de empresa{% endblock %}
+{% block content %}
+<form method="post" action="{% url 'sucursales:cambiar_empresa' %}" class="mx-auto max-w-xl space-y-5 rounded-xl border border-slate-200 bg-white p-6">
+    {% csrf_token %}
+    <input type="hidden" name="empresa" value="{{ empresa_id }}">
+    <input type="hidden" name="origen" value="{{ origen }}">
+    <h1 class="text-2xl font-bold text-slate-900">Hay una venta en curso</h1>
+    <p class="text-slate-600">Puedes terminar el cobro o descartar la venta para cambiar a {{ empresa_destino.nombre|default:"Sucursales sin empresa" }}.</p>
+    <div class="flex flex-wrap items-center gap-4">
+        <a href="{% url 'ventas:pos_cobro' %}" class="font-medium text-sky-800">Volver al cobro</a>
+        <button name="descartar_venta" value="1" class="rounded-lg bg-red-700 px-4 py-2 text-white">Descartar venta y cambiar</button>
+    </div>
+</form>
+{% endblock %}

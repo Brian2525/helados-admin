@@ -1,6 +1,5 @@
 from calendar import monthrange
 from decimal import Decimal
-from django.db.models import Q
 from datetime import timedelta, date
 from django.utils import timezone
 from django.db.models import Sum
@@ -16,7 +15,6 @@ from django.db.models import (
     Sum,
     Count,
     Avg,
-    Q,
 )
 
 
@@ -47,17 +45,9 @@ class DashboardView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequired
         servicios_por_vencer = []
         servicios_vencidos = []
 
-        if self.request.user.is_superuser:
-            servicios = ServicioRecurrente.objects.filter(
-                activo=True
-            )
-        else:
-            servicios = ServicioRecurrente.objects.filter(
-                activo=True
-            ).filter(
-                Q(sucursal__propietario=self.request.user) |
-                Q(sucursal__usuarios=self.request.user)
-            ).distinct()
+        servicios = self.filtrar_por_sucursal_usuario(
+            ServicioRecurrente.objects.filter(activo=True)
+        )
 
         for servicio in servicios:
 
@@ -110,20 +100,7 @@ class DashboardView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequired
         # PERMISOS DE SUCURSAL
         # ==========================================
 
-        if not self.request.user.is_superuser:
-
-            ventas_hoy = ventas_hoy.filter(
-                Q(
-                    sucursal__propietario=
-                        self.request.user
-                )
-                |
-                Q(
-                    sucursal__usuarios=
-                        self.request.user
-                )
-            ).distinct()
-
+        ventas_hoy = self.filtrar_por_sucursal_usuario(ventas_hoy)
 
         # ==========================================
         # FILTRO POR SUCURSAL
@@ -223,11 +200,7 @@ class DashboardView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequired
             fecha_fin=fin_semana
         )
 
-        if not self.request.user.is_superuser:
-            ventas_semana = ventas_semana.filter(
-                Q(sucursal__propietario=self.request.user) |
-                Q(sucursal__usuarios=self.request.user)
-            ).distinct()
+        ventas_semana = self.filtrar_por_sucursal_usuario(ventas_semana)
 
         if sucursal_id:
             sucursal = sucursales.filter(id=sucursal_id).first()
@@ -285,29 +258,13 @@ class DashboardView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequired
             fecha__range=[inicio_mes, fin_mes]
         )
 
-        if not self.request.user.is_superuser:
-            ventas = ventas.filter(
-                Q(sucursal__propietario=self.request.user) |
-                Q(sucursal__usuarios=self.request.user)
-            ).distinct()
-
-
-
-        if not self.request.user.is_superuser:
-            ventas = ventas.filter(
-                Q(sucursal__propietario=self.request.user) |
-                Q(sucursal__usuarios=self.request.user)
-            ).distinct()
+        ventas = self.filtrar_por_sucursal_usuario(ventas)
 
         gastos = Gasto.objects.filter(
             fecha__range=[inicio_mes, fin_mes]
         )
 
-        if not self.request.user.is_superuser:
-            gastos = gastos.filter(
-                Q(sucursal__propietario=self.request.user) |
-                Q(sucursal__usuarios=self.request.user)
-            ).distinct()
+        gastos = self.filtrar_por_sucursal_usuario(gastos)
         
 
         if sucursal_id:

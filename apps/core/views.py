@@ -11,32 +11,32 @@ def inicio(request):
     if user.is_superuser:
         return redirect("dashboard:home")
 
-    perfil = user.perfil
+    perfil = getattr(user, "perfil", None)
 
-    if perfil.administracion:
+    if getattr(perfil, "administracion", False):
         return redirect(
             "dashboard:home"
         )
 
-    if perfil.ventas:
+    if getattr(perfil, "ventas", False):
         return redirect(
             "ventas:pos_nueva_venta"
         )
 
-    if perfil.gastos:
+    if getattr(perfil, "gastos", False):
         return redirect(
             "gastos:create"
         )
 
-    if perfil.inventario:
+    if getattr(perfil, "inventario", False):
         return redirect(
             "inventario:producto_list"
         )
 
-    if perfil.nomina:
+    if getattr(perfil, "nomina", False):
         return redirect(
             "nomina:historial"
         )
 
-    return redirect("dashboard:home")
+    return redirect("sucursales:empresas")
 # Create your views here.

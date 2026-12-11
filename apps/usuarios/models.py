@@ -30,3 +30,38 @@ class PerfilUsuario(models.Model):
 
     administracion = models.BooleanField(default=False)
 
+
+
+
+
+
+class EmpresaUsuario(models.Model):
+    class Rol(models.TextChoices):
+        ADMINISTRADOR = "administrador", "Administrador"
+        OPERADOR = "operador", "Operador"
+
+    empresa = models.ForeignKey(
+        "sucursales.Empresa",
+        on_delete=models.CASCADE,
+        related_name="membresias",
+    )
+    usuario = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="membresias_empresa",
+    )
+    rol = models.CharField(max_length=20, choices=Rol.choices)
+
+    class Meta:
+        verbose_name = "Membresía de empresa"
+        verbose_name_plural = "Membresías de empresa"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["empresa", "usuario"],
+                name="unique_membresia_empresa_usuario",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.usuario} en {self.empresa} ({self.get_rol_display()})"
+

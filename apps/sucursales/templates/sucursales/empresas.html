@@ -1,0 +1,28 @@
+{% extends "core/base_dashboard.html" %}
+{% block title %}Empresas{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-3xl space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <h1 class="text-2xl font-bold text-slate-900">Empresas</h1>
+        <a href="{% url 'sucursales:empresa_create' %}" class="rounded-lg bg-sky-700 px-4 py-2 text-white">Nueva empresa</a>
+    </div>
+    <ul class="divide-y rounded-xl border border-slate-200 bg-white">
+        {% for empresa in empresas %}
+            <li class="flex items-center justify-between gap-3 p-4">
+                <span class="font-medium text-slate-900">{{ empresa.nombre }}</span>
+                {% if empresa == empresa_activa %}
+                    <a href="{% url 'sucursales:list' %}" class="font-medium text-sky-800">Ver sucursales</a>
+                {% else %}
+                    <form method="post" action="{% url 'sucursales:cambiar_empresa' %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="origen" value="administracion">
+                        <button name="empresa" value="{{ empresa.pk }}" class="font-medium text-sky-800">Administrar sucursales</button>
+                    </form>
+                {% endif %}
+            </li>
+        {% empty %}
+            <li class="p-4 text-slate-600">Todavía no administras ninguna empresa.</li>
+        {% endfor %}
+    </ul>
+</div>
+{% endblock %}
