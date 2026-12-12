@@ -4,25 +4,16 @@ from decimal import Decimal
 
 from django.db.models import Count, Sum
 
-from apps.gastos.models import Gasto
+from apps.gastos.models import CategoriaGasto, Gasto
 
 
 ZERO = Decimal("0.00")
-NOMBRE_CATEGORIA_NOMINA = "nómina"
-
-
-def _normalizar_nombre_categoria(nombre: str | None) -> str:
-    return (nombre or "").strip().lower()
-
-
-def _es_categoria_nomina(nombre: str | None) -> bool:
-    return _normalizar_nombre_categoria(nombre) == NOMBRE_CATEGORIA_NOMINA
 
 
 def _agregar_totales(qs) -> dict:
     total_registrado = qs.aggregate(total=Sum("monto"))["total"] or ZERO
 
-    qs_nomina = qs.filter(categoria__nombre__iexact="Nómina")
+    qs_nomina = qs.filter(categoria__codigo_sistema=CategoriaGasto.CODIGO_NOMINA)
     total_categoria_nomina = qs_nomina.aggregate(total=Sum("monto"))["total"] or ZERO
 
     return {
@@ -79,7 +70,7 @@ def obtener_metricas_gastos(
 
     por_categoria_qs = (
         qs_actual
-        .values("categoria_id", "categoria__nombre")
+        .values("categoria_id", "categoria__nombre", "categoria__codigo_sistema")
         .annotate(
             total=Sum("monto"),
             cantidad_registros=Count("id"),
@@ -104,7 +95,7 @@ def obtener_metricas_gastos(
             {
                 "categoria_id": item["categoria_id"],
                 "categoria_nombre": nombre_categoria,
-                "es_nomina": _es_categoria_nomina(nombre_categoria),
+                "es_nomina": item["categoria__codigo_sistema"] == CategoriaGasto.CODIGO_NOMINA,
                 "total": total_categoria,
                 "cantidad_registros": item["cantidad_registros"] or 0,
                 "participacion_total_registrado": participacion,
@@ -132,7 +123,7 @@ def obtener_metricas_gastos(
             qs_actual
             .filter(
                 sucursal_id=sucursal_id,
-                categoria__nombre__iexact="Nómina",
+                categoria__codigo_sistema=CategoriaGasto.CODIGO_NOMINA,
             )
             .aggregate(total=Sum("monto"))["total"]
             or ZERO

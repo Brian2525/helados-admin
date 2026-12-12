@@ -23,7 +23,7 @@ class GastosCollectorTests(TestCase):
         )
 
         self.cat_renta = CategoriaGasto.objects.create(nombre="Renta")
-        self.cat_nomina = CategoriaGasto.objects.create(nombre="nómina")
+        self.cat_nomina = CategoriaGasto.objects.get(codigo_sistema=CategoriaGasto.CODIGO_NOMINA)
 
         Gasto.objects.create(
             sucursal=self.sucursal,

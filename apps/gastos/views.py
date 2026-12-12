@@ -27,6 +27,9 @@ from apps.core.permissions import tiene_permiso_operacion
 from django.db.models import Sum
 from django.core.exceptions import ValidationError, PermissionDenied
 from django.shortcuts import redirect, render
+from django.db.models.deletion import ProtectedError
+from apps.sucursales.acceso import empresa_activa, empresas_administrables
+from .categorias import categorias_de_movimientos
 from django.views import View
 from django.contrib import messages
 
@@ -53,35 +56,72 @@ from apps.core.mixins import SucursalQuerysetMixin, SucursalFormMixin,SucursalPe
 
 
  
-class CategoriaGastoListView(ModulePermissionMixin, SucursalQuerysetMixin, LoginRequiredMixin, ListView):
-    model = CategoriaGasto
+class CategoriaGastoListView(LoginRequiredMixin, TemplateView):
     template_name = "gastos/categorias/list.html"
-    context_object_name = "categorias"
-    module_permission = "finanzas"
+
+    def get_context_data(self, **kwargs):
+        contexto = super().get_context_data(**kwargs)
+        empresa = empresa_activa(self.request)
+        contexto["genericas"] = CategoriaGasto.objects.filter(empresa__isnull=True)
+        contexto["personalizadas"] = CategoriaGasto.objects.filter(empresa=empresa) if empresa else CategoriaGasto.objects.none()
+        contexto["empresa_catalogo"] = empresa
+        contexto["puede_administrar_catalogo"] = bool(
+            empresa and empresas_administrables(self.request.user).filter(pk=empresa.pk).exists()
+        )
+        return contexto
 
 
-class CategoriaGastoCreateView(ModulePermissionMixin, SucursalQuerysetMixin ,  SucursalFormMixin, LoginRequiredMixin, CreateView):
+class AdministrarCategoriaEmpresaMixin(LoginRequiredMixin):
     model = CategoriaGasto
+    success_url = reverse_lazy("gastos:categoria_list")
+
+    def dispatch(self, request, *args, **kwargs):
+        if request.user.is_authenticated:
+            self.empresa = empresa_activa(request)
+            if not self.empresa or not empresas_administrables(request.user).filter(pk=self.empresa.pk).exists():
+                raise PermissionDenied
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_queryset(self):
+        return CategoriaGasto.objects.filter(empresa=self.empresa)
+
+    def get_context_data(self, **kwargs):
+        contexto = super().get_context_data(**kwargs)
+        contexto["empresa_catalogo"] = self.empresa
+        return contexto
+
+
+class CategoriaGastoCreateView(AdministrarCategoriaEmpresaMixin, CreateView):
     form_class = CategoriaGastoForm
     template_name = "gastos/categorias/form.html"
-    success_url = reverse_lazy("gastos:categoria_list")
-    module_permission = "finanzas"
+
+    def get_form(self, form_class=None):
+        form = super().get_form(form_class)
+        form.instance.empresa = self.empresa
+        return form
+
+    def form_valid(self, form):
+        empresa_del_formulario = self.request.POST.get("empresa_contexto")
+        if empresa_del_formulario is not None and empresa_del_formulario != str(self.empresa.pk):
+            form.add_error(None, "Cambió la empresa activa. Verifica la empresa antes de guardar.")
+            return self.form_invalid(form)
+        return super().form_valid(form)
 
 
-
-
-class CategoriaGastoUpdateView(ModulePermissionMixin, SucursalFormMixin, LoginRequiredMixin, UpdateView,SucursalQuerysetMixin):
-    model = CategoriaGasto
+class CategoriaGastoUpdateView(AdministrarCategoriaEmpresaMixin, UpdateView):
     form_class = CategoriaGastoForm
     template_name = "gastos/categorias/form.html"
-    success_url = reverse_lazy("gastos:categoria_list")
-    module_permission = "finanzas"
 
-class CategoriaGastoDeleteView(ModulePermissionMixin, SucursalQuerysetMixin, LoginRequiredMixin, DeleteView):
-    model = CategoriaGasto
+
+class CategoriaGastoDeleteView(AdministrarCategoriaEmpresaMixin, DeleteView):
     template_name = "gastos/categorias/delete.html"
-    success_url = reverse_lazy("gastos:categoria_list")
-    module_permission = "finanzas"
+
+    def form_valid(self, form):
+        try:
+            return super().form_valid(form)
+        except ProtectedError:
+            form.add_error(None, "La categoría tiene movimientos asociados. Puedes desactivarla desde Editar.")
+            return self.form_invalid(form)
 
 
 
@@ -119,7 +159,9 @@ class GastoListView(ModulePermissionMixin, SucursalQuerysetMixin, LoginRequiredM
 
         context = super().get_context_data(**kwargs) 
         # Categorías disponibles 
-        context["categorias"] = CategoriaGasto.objects.all() 
+        context["categorias"] = categorias_de_movimientos(
+            self.filtrar_por_sucursal_usuario(Gasto.objects.all()), self.get_sucursales_usuario(),
+        )
         # Total de todos los gastos que cumplen los filtros 
         total_gastos = self.get_queryset().aggregate( 
             total=Sum("monto") 
@@ -136,7 +178,7 @@ class GastoCreateView(ModulePermissionMixin, SucursalQuerysetMixin, SucursalForm
     success_url = reverse_lazy("gastos:list")
     module_permission = "ventas"
 
-class GastoUpdateView(SucursalQuerysetMixin, LoginRequiredMixin, UpdateView):
+class GastoUpdateView(SucursalQuerysetMixin, SucursalFormMixin, LoginRequiredMixin, UpdateView):
     model = Gasto
     form_class = GastoForm
     template_name = "gastos/form.html"
@@ -471,7 +513,7 @@ class CajaChicaView(
             "caja": caja,
             "movimientos": movimientos,
             "total_gastos": abs(total_gastos),
-            "form": form or GastoCajaChicaForm(),
+            "form": form or GastoCajaChicaForm(sucursal=self.request.sucursal_activa),
             "puede_reponer": (
                             self.request.user.is_superuser
                             or (
@@ -502,6 +544,7 @@ class CajaChicaView(
         form = GastoCajaChicaForm(
             request.POST,
             request.FILES,
+            sucursal=request.sucursal_activa,
         )
 
         if form.is_valid():

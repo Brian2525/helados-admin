@@ -33,7 +33,7 @@ class ReporteMensualViewsTests(TestCase):
         )
 
         self.cat_renta = CategoriaGasto.objects.create(nombre="Renta")
-        self.cat_nomina = CategoriaGasto.objects.create(nombre="nómina")
+        self.cat_nomina = CategoriaGasto.objects.get(codigo_sistema=CategoriaGasto.CODIGO_NOMINA)
 
         VentaDiaria.objects.create(
             sucursal=self.sucursal,

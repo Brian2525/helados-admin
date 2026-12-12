@@ -1,5 +1,6 @@
 from django import forms
 from apps.core.forms import TailwindModelForm
+from apps.gastos.categorias import CategoriasPorSucursalFormMixin
 
 from .models import Proveedor, CuentaPorPagar, PagoCuentaPorPagar
 
@@ -64,7 +65,7 @@ class ProveedorForm(TailwindModelForm):
         }
 
 
-class CuentaPorPagarForm(TailwindModelForm):
+class CuentaPorPagarForm(CategoriasPorSucursalFormMixin, TailwindModelForm):
 
     meses = forms.IntegerField(
         required=False,

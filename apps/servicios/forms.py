@@ -1,11 +1,12 @@
 from django import forms
 from apps.core.forms import TailwindModelForm
+from apps.gastos.categorias import CategoriasPorSucursalFormMixin
 
 
 from .models import ServicioRecurrente, PagoServicio
 
 
-class ServicioRecurrenteForm(TailwindModelForm):
+class ServicioRecurrenteForm(CategoriasPorSucursalFormMixin, TailwindModelForm):
 
     class Meta:
         model = ServicioRecurrente
@@ -17,6 +18,8 @@ class ServicioRecurrenteForm(TailwindModelForm):
             "proveedor",
             "monto_estimado",
             "dia_pago",
+            "intervalo_meses",
+            "fecha_primer_vencimiento",
             "activo",
             "observaciones",
         ]
@@ -35,6 +38,8 @@ class ServicioRecurrenteForm(TailwindModelForm):
                     "max": "31"
                 }
             ),
+
+            "fecha_primer_vencimiento": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
 
             "observaciones": forms.Textarea(
                 attrs={
@@ -55,6 +60,7 @@ class PagoServicioForm(TailwindModelForm):
         fields = [
             "servicio",
             "fecha_pago",
+            "fecha_vencimiento",
             "monto",
             "observaciones",
         ]
@@ -64,4 +70,5 @@ class PagoServicioForm(TailwindModelForm):
             "fecha_pago": forms.DateInput(
                 attrs={"type": "date"}
             ),
+            "fecha_vencimiento": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
         }

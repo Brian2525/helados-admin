@@ -39,7 +39,10 @@ class SucursalFormMixin(SucursalPermissionMixin):
         form = super().get_form(form_class)
 
         if "sucursal" in form.fields:
-            form.fields["sucursal"].queryset = self.get_sucursales_usuario()
+            sucursales = self.get_sucursales_usuario()
+            form.fields["sucursal"].queryset = sucursales
+            if hasattr(form, "limitar_categorias"):
+                form.limitar_categorias(sucursales)
 
         if "proveedor" in form.fields:
             if self.request.user.is_superuser:

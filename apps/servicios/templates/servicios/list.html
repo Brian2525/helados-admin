@@ -9,7 +9,7 @@ Servicios recurrentes
 <div class="max-w-7xl mx-auto p-6">
 
     <!-- ENCABEZADO -->
-    <div class="flex items-center justify-between mb-6">
+    <div class="mb-6 flex flex-wrap items-center justify-between gap-4">
 
         <div>
             <h1 class="text-3xl font-bold text-gray-900">
@@ -20,6 +20,13 @@ Servicios recurrentes
                 Consulta y administra los servicios recurrentes de tus sucursales.
             </p>
         </div>
+
+        {% if user.is_superuser or user.perfil.finanzas %}
+            <a href="{% url 'servicios:create' %}"
+               class="inline-flex rounded-lg bg-blue-600 px-5 py-2 font-medium text-white hover:bg-blue-700">
+                Nuevo servicio
+            </a>
+        {% endif %}
 
     </div>
 

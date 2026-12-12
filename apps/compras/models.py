@@ -5,7 +5,7 @@ from apps.gastos.models import CategoriaGasto
 from apps.sucursales.models import Sucursal
 from decimal import Decimal
 from django.db.models import Sum
-from apps.gastos.models import Gasto, CategoriaGasto
+from apps.gastos.models import Gasto, CategoriaGasto, validar_categoria_de_sucursal
 from django.contrib.auth.models import User
 
 # Create your models here.
@@ -61,6 +61,9 @@ class Proveedor(models.Model):
         return queryset.order_by("nombre")
     
 class CuentaPorPagar(models.Model):
+    def clean(self):
+        super().clean()
+        validar_categoria_de_sucursal(self)
 
     ESTATUS = [
         ("pendiente", "Pendiente"),

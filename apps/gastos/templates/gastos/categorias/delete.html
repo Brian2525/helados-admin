@@ -46,6 +46,10 @@ Eliminar categoría de gasto
 
                 {% csrf_token %}
 
+                {% if form.non_field_errors %}
+                <div role="alert" class="mb-4 text-red-700">{{ form.non_field_errors }}</div>
+                {% endif %}
+
                 <div class="flex justify-end gap-3">
 
                     <a

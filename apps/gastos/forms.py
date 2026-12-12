@@ -2,6 +2,8 @@ from django import forms
 from .models import CategoriaGasto, Gasto
 from apps.core.forms import TailwindModelForm
 from apps.servicios.models import PagoServicio
+from .categorias import CategoriasPorSucursalFormMixin, categorias_para_sucursales
+from apps.sucursales.models import Sucursal
 
 
 class CategoriaGastoForm(TailwindModelForm):
@@ -28,7 +30,7 @@ class CategoriaGastoForm(TailwindModelForm):
 
 
 
-class GastoForm(TailwindModelForm):
+class GastoForm(CategoriasPorSucursalFormMixin, TailwindModelForm):
 
     class Meta:
         model = Gasto
@@ -81,6 +83,7 @@ class PagoServicioForm(TailwindModelForm):
         fields = [
             "servicio",
             "fecha_pago",
+            "fecha_vencimiento",
             "monto",
             "observaciones",
         ]
@@ -92,6 +95,7 @@ class PagoServicioForm(TailwindModelForm):
                     "type": "date"
                 }
             ),
+            "fecha_vencimiento": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
 
             "observaciones": forms.Textarea(
                 attrs={
@@ -134,15 +138,13 @@ class GastoCajaChicaForm(forms.ModelForm):
             ),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, sucursal=None, **kwargs):
         super().__init__(*args, **kwargs)
 
         self.fields["categoria"].queryset = (
-            CategoriaGasto.objects.filter(
-                activa=True
-            ).exclude(
-                nombre__iexact="nómina"
-            ).order_by("nombre")
+            categorias_para_sucursales(Sucursal.objects.filter(pk=getattr(sucursal, "pk", None)))
+            .filter(activa=True).exclude(codigo_sistema=CategoriaGasto.CODIGO_NOMINA)
+            .select_related("empresa")
         )
 
         self.fields["descripcion"].required = True

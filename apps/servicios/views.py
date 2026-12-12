@@ -44,10 +44,7 @@ class ServicioRecurrenteListView(
         # SUCURSALES DISPONIBLES PARA EL USUARIO
         # ==========================================================
 
-        sucursales = (
-            self.request.user.sucursales_asignadas.all()
-            | self.request.user.sucursales_propias.all()
-        ).distinct().order_by("nombre")
+        sucursales = self.get_sucursales_usuario().order_by("nombre")
 
         # ==========================================================
         # SERVICIOS
@@ -139,9 +136,7 @@ class ServiciosPendientesView(ModulePermissionMixin, SucursalQuerysetMixin, Logi
 
         servicios = []
 
-        for servicio in ServicioRecurrente.objects.filter(
-            activo=True
-        ):
+        for servicio in self.filtrar_por_sucursal_usuario(ServicioRecurrente.objects.filter(activo=True)):
             
             pagado = PagoServicio.objects.filter(
             servicio=servicio,
@@ -178,19 +173,33 @@ class RegistrarPagoServicioView(ModulePermissionMixin, SucursalQuerysetMixin, Su
         "servicios:list"
     )
 
+    def get_servicio(self):
+        if not hasattr(self, "servicio"):
+            self.servicio = get_object_or_404(
+                ServicioRecurrente.objects.filter(sucursal__in=self.get_sucursales_usuario()),
+                pk=self.kwargs["pk"],
+            )
+        return self.servicio
+
     def get_initial(self):
-
         initial = super().get_initial()
-
-        servicio = ServicioRecurrente.objects.get(
-            pk=self.kwargs["pk"]
-        )
+        servicio = self.get_servicio()
 
         initial["servicio"] = servicio
         initial["monto"] = servicio.monto_estimado
         initial["fecha_pago"] = date.today()
 
         return initial
+
+    def get_form(self, form_class=None):
+        form = super().get_form(form_class)
+        form.fields["servicio"].queryset = ServicioRecurrente.objects.filter(pk=self.get_servicio().pk)
+        return form
+
+    def get_context_data(self, **kwargs):
+        contexto = super().get_context_data(**kwargs)
+        contexto["servicio"] = self.get_servicio()
+        return contexto
     
 
 

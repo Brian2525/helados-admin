@@ -63,6 +63,9 @@ Registrar pago
             {% csrf_token %}
 
             {{ form.servicio }}
+            {% if form.servicio.errors %}
+                <div role="alert" class="text-red-700">{{ form.servicio.errors }}</div>
+            {% endif %}
 
             {% if form.non_field_errors %}
 
@@ -89,6 +92,17 @@ Registrar pago
                     </div>
                 {% endif %}
 
+            </div>
+
+            <div>
+                <label for="{{ form.fecha_vencimiento.id_for_label }}" class="block text-sm font-medium text-gray-700 mb-2">
+                    {{ form.fecha_vencimiento.label }}
+                </label>
+                {{ form.fecha_vencimiento }}
+                <p class="mt-1 text-xs text-gray-500">{{ form.fecha_vencimiento.help_text }}</p>
+                {% if form.fecha_vencimiento.errors %}
+                    <div class="mt-1 text-sm text-red-600">{{ form.fecha_vencimiento.errors }}</div>
+                {% endif %}
             </div>
 
             <div>

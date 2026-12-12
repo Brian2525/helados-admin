@@ -113,7 +113,7 @@
                                     value="{{ categoria.pk }}"
                                     {% if form.categoria.value|stringformat:"s" == categoria.pk|stringformat:"s" %}selected{% endif %}
                                 >
-                                    {{ categoria.nombre }}
+                                    {{ categoria.etiqueta }}
                                 </option>
                             {% endfor %}
                         </select>

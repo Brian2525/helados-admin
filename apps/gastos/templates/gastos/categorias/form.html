@@ -18,7 +18,7 @@ Categoría de gasto
             </h1>
 
             <p class="text-sm text-gray-500 mt-1">
-                Completa la información de la categoría.
+                {{ empresa_catalogo.nombre }}
             </p>
 
         </div>
@@ -29,6 +29,11 @@ Categoría de gasto
         >
 
             {% csrf_token %}
+            <input type="hidden" name="empresa_contexto" value="{{ empresa_catalogo.pk }}">
+
+            {% if form.non_field_errors %}
+                <div role="alert" class="text-red-700">{{ form.non_field_errors }}</div>
+            {% endif %}
 
             {% for field in form %}
 

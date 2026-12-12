@@ -71,6 +71,9 @@
                         </label>
 
                         {{ form.categoria }}
+                        {% if form.categoria.errors %}
+                            <div role="alert" class="mt-1 text-sm text-red-700">{{ form.categoria.errors }}</div>
+                        {% endif %}
 
                     </div>
 
@@ -195,4 +198,5 @@
 
 </div>
 
+{{ form.media }}
 {% endblock %}

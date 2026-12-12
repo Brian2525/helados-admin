@@ -240,11 +240,24 @@ class VarianteModificadorAdmin(admin.ModelAdmin):
     )
 
 
+class RecetaDetalleAdmin(admin.ModelAdmin):
+
+    list_display = (
+        "receta",
+        "insumo",
+        "cantidad",
+    )
+
+    list_filter = (
+        "receta__activa",
+        "insumo__producto",
+    )
+
 
 
 admin.site.register(Producto, ProductoAdmin)
 admin.site.register(Receta, RecetaAdmin)
-admin.site.register(RecetaDetalle)
+admin.site.register(RecetaDetalle, RecetaDetalleAdmin)
 admin.site.register(MovimientoInventario, MovimientoInventarioAdmin)
 admin.site.register(InventarioInicialDetalle, InventarioInicialDetalleAdmin)
 admin.site.register(GrupoModificador, GrupoModificadorAdmin)

@@ -22,7 +22,8 @@ from .models import Proveedor, CuentaPorPagar, PagoCuentaPorPagar, ProgramacionP
 from .queries import con_resumen_financiero
 from .forms import ProveedorForm,CuentaPorPagarForm, PagoCuentaForm, ProgramacionPagoForm, FiltroCuentasPorPagarForm
 from apps.gastos.models import Gasto
-from .models import CategoriaGasto, Proveedor
+from .models import Proveedor
+from apps.gastos.categorias import categorias_de_movimientos
 
 from django.db.models import Q
 
@@ -100,8 +101,8 @@ class CuentaPorPagarListView(
 
         # Si existen restricciones por empresa o usuario,
         # aplica también esos permisos a estos catálogos.
-        context["categorias"] = (
-            CategoriaGasto.objects.order_by("pk")
+        context["categorias"] = categorias_de_movimientos(
+            self.filtrar_por_sucursal_usuario(CuentaPorPagar.objects.all()), self.get_sucursales_usuario(),
         )
 
         context["proveedores"] = (

@@ -74,11 +74,6 @@ def sidebar_menu(request):
                 "submenu": [
                     
                     {
-                        "titulo": "Registrar servicio",
-                        "url": reverse("servicios:create"),
-                    },
-
-                    {
                         "titulo": "Servicios pendientes",
                         "url": reverse("servicios:pendientes"),
                     },
@@ -126,6 +121,8 @@ def sidebar_menu(request):
     administracion = [{"titulo": "Empresas", "url": reverse("sucursales:empresas")}]
     if administra_empresa or (empresa is None and (request.user.is_superuser or getattr(perfil, "administracion", False))):
         administracion.append({"titulo": "Sucursales", "url": reverse("sucursales:list")})
+    if administra_empresa and not (request.user.is_superuser or getattr(perfil, "finanzas", False) or getattr(perfil, "gastos", False)):
+        administracion.append({"titulo": "Categorías de gastos", "url": reverse("gastos:categoria_list")})
     menu.append({"titulo": "Administración", "submenu": administracion})
 
 

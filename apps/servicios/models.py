@@ -1,11 +1,22 @@
+from calendar import monthrange
+from datetime import date
+
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from apps.sucursales.models import Sucursal
-from apps.gastos.models import CategoriaGasto
+from apps.gastos.models import CategoriaGasto, validar_categoria_de_sucursal
 from apps.gastos.models import Gasto
 
 
 
 class ServicioRecurrente(models.Model):
+    class Frecuencia(models.IntegerChoices):
+        MENSUAL = 1, "Mensual"
+        BIMESTRAL = 2, "Bimestral"
+        TRIMESTRAL = 3, "Trimestral"
+        SEMESTRAL = 6, "Semestral"
+        ANUAL = 12, "Anual"
 
     sucursal = models.ForeignKey(
         Sucursal,
@@ -32,7 +43,18 @@ class ServicioRecurrente(models.Model):
         decimal_places=2
     )
 
-    dia_pago = models.PositiveSmallIntegerField()
+    dia_pago = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(31)],
+        help_text="Si el mes es más corto, el vencimiento cae en su último día.",
+    )
+
+    intervalo_meses = models.PositiveSmallIntegerField(
+        "frecuencia", choices=Frecuencia.choices, default=Frecuencia.MENSUAL,
+    )
+    fecha_primer_vencimiento = models.DateField(
+        blank=True, null=True,
+        help_text="Obligatoria para frecuencias distintas de mensual. Define el mes en que empieza el calendario.",
+    )
     
 
     activo = models.BooleanField(
@@ -43,6 +65,35 @@ class ServicioRecurrente(models.Model):
         blank=True,
         null=True
     )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(intervalo_meses__in=[1, 2, 3, 6, 12])
+                    & (models.Q(intervalo_meses=1) | models.Q(fecha_primer_vencimiento__isnull=False))
+                ),
+                name="servicio_recurrencia_valida",
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        validar_categoria_de_sucursal(self)
+        inicio = self.fecha_primer_vencimiento
+        if not inicio and self.intervalo_meses in self.Frecuencia.values and self.intervalo_meses != self.Frecuencia.MENSUAL:
+            raise ValidationError({"fecha_primer_vencimiento": "Indica cuándo vence el primer pago de este servicio."})
+        if inicio and self.dia_pago and inicio.day != min(self.dia_pago, monthrange(inicio.year, inicio.month)[1]):
+            raise ValidationError({"fecha_primer_vencimiento": "La fecha debe coincidir con el día de pago o con el último día del mes si es más corto."})
+
+    def vencimiento_en_mes(self, anio, mes):
+        """Devuelve el vencimiento del mes o None si este mes no corresponde al ciclo."""
+        inicio = self.fecha_primer_vencimiento
+        if inicio:
+            meses_transcurridos = (anio - inicio.year) * 12 + mes - inicio.month
+            if meses_transcurridos < 0 or meses_transcurridos % self.intervalo_meses:
+                return None
+        return date(anio, mes, min(self.dia_pago, monthrange(anio, mes)[1]))
 
     def __str__(self):
         return f"{self.sucursal} - {self.nombre}"
@@ -61,6 +112,10 @@ class PagoServicio(models.Model):
     )
 
     fecha_pago = models.DateField()
+    fecha_vencimiento = models.DateField(
+        blank=True, null=True,
+        help_text="Vencimiento que cubre este pago, aunque lo registres antes o después de esa fecha.",
+    )
 
     monto = models.DecimalField(
         max_digits=12,
@@ -86,6 +141,20 @@ class PagoServicio(models.Model):
 
     class Meta:
         ordering = ["-fecha_pago"]
+
+    def clean(self):
+        super().clean()
+        if not self.servicio_id:
+            return
+
+        vencimiento = self.fecha_vencimiento
+        if not vencimiento:
+            if self.servicio.intervalo_meses != ServicioRecurrente.Frecuencia.MENSUAL:
+                raise ValidationError({"fecha_vencimiento": "Indica qué vencimiento cubre el pago."})
+            return
+
+        if vencimiento != self.servicio.vencimiento_en_mes(vencimiento.year, vencimiento.month):
+            raise ValidationError({"fecha_vencimiento": "La fecha no coincide con un vencimiento programado del servicio."})
 
     def __str__(self):
         return (

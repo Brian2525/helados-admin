@@ -4,14 +4,25 @@ from decimal import Decimal
 from django.conf import settings
 from django.utils import timezone
 import datetime 
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 
 
 class CategoriaGasto(models.Model):
+    CODIGO_NOMINA = "nomina"
+
+    empresa = models.ForeignKey(
+        "sucursales.Empresa",
+        on_delete=models.PROTECT,
+        related_name="categorias_gasto",
+        null=True,
+        blank=True,
+    )
+
     nombre = models.CharField(
         max_length=100,
-        unique=True
     )
+    nombre_normalizado = models.CharField(max_length=300, editable=False)
+    codigo_sistema = models.CharField(max_length=20, blank=True, null=True, unique=True, editable=False)
 
     descripcion = models.TextField(
         blank=True,
@@ -34,41 +45,77 @@ class CategoriaGasto(models.Model):
         verbose_name = "Categoría de gasto"
         verbose_name_plural = "Categorías de gastos"
         ordering = ["nombre"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["nombre_normalizado"], condition=models.Q(empresa__isnull=True),
+                name="categoria_gasto_nombre_generico_unico",
+            ),
+            models.UniqueConstraint(
+                fields=["empresa", "nombre_normalizado"], condition=models.Q(empresa__isnull=False),
+                name="categoria_gasto_nombre_empresa_unico",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(codigo_sistema__isnull=True)
+                    | models.Q(codigo_sistema="nomina", empresa__isnull=True, activa=True)
+                ),
+                name="categoria_gasto_sistema_valida",
+            ),
+        ]
 
     def __str__(self):
         return self.nombre
     
+    @property
+    def etiqueta(self):
+        return f"{self.nombre} · {self.empresa.nombre if self.empresa_id else 'General'}"
+
+    def clean(self):
+        super().clean()
+        nombre = (self.nombre or "").strip().casefold()
+        if self.codigo_sistema == self.CODIGO_NOMINA and nombre != "nómina":
+            raise ValidationError({"nombre": "La categoría reservada Nómina no puede renombrarse."})
+        if type(self).objects.filter(empresa_id=self.empresa_id, nombre_normalizado=nombre).exclude(pk=self.pk).exists():
+            raise ValidationError({"nombre": "Ya existe una categoría con este nombre en el catálogo."})
+
     def delete(self, *args, **kwargs):
-
-        if self.nombre.lower() == "nómina":
-
-            raise ValidationError(
-                "La categoría Nómina es obligatoria y no puede eliminarse."
-            )
-
-        super().delete(*args, **kwargs)
+        if self.codigo_sistema == self.CODIGO_NOMINA:
+            raise ValidationError("La categoría reservada Nómina no puede eliminarse.")
+        return super().delete(*args, **kwargs)
 
     def save(self, *args, **kwargs):
+        self.nombre_normalizado = self.nombre.strip().casefold()
+        if self.codigo_sistema == self.CODIGO_NOMINA and self.nombre_normalizado != "nómina":
+            raise ValidationError("La categoría reservada Nómina no puede renombrarse.")
+        if self.pk and self.codigo_sistema != self.CODIGO_NOMINA and type(self).objects.filter(
+            pk=self.pk, codigo_sistema=self.CODIGO_NOMINA,
+        ).exists():
+            raise ValidationError("La categoría reservada Nómina debe conservar su código de sistema.")
+        campos = kwargs.get("update_fields")
+        if campos is not None and "nombre" in campos:
+            kwargs["update_fields"] = {*campos, "nombre_normalizado"}
+        return super().save(*args, **kwargs)
 
-        if self.pk:
 
-            original = CategoriaGasto.objects.get(
-                pk=self.pk
-            )
-
-            if (
-                original.nombre.lower() == "nómina"
-                and self.nombre.lower() != "nómina"
-            ):
-
-                raise ValidationError(
-                    "La categoría Nómina no puede renombrarse."
-                )
-
-        super().save(*args, **kwargs)
+def validar_categoria_de_sucursal(instancia):
+    if not instancia.categoria_id or not instancia.sucursal_id:
+        return
+    try:
+        categoria, sucursal = instancia.categoria, instancia.sucursal
+    except ObjectDoesNotExist:
+        return  # Cada llave foránea valida su propia existencia.
+    if instancia.pk and type(instancia).objects.filter(
+        pk=instancia.pk, categoria_id=categoria.pk, sucursal_id=sucursal.pk,
+    ).exists():
+        return
+    if not categoria.activa or (categoria.empresa_id and categoria.empresa_id != sucursal.empresa_id):
+        raise ValidationError({"categoria": "Elige una categoría activa disponible para esta sucursal."})
     
 
 class Gasto(models.Model):
+    def clean(self):
+        super().clean()
+        validar_categoria_de_sucursal(self)
 
     class OrigenFondos(models.TextChoices):
         NO_ESPECIFICADO = (

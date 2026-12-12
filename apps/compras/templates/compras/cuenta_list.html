@@ -104,7 +104,7 @@
                                 <option
                                     value="{{ categoria.pk }}"
                                     {% if categoria.pk|stringformat:"s" == categoria_actual %}selected{% endif %}>
-                                    {{ categoria }}
+                                    {{ categoria.etiqueta }}
                                 </option>
                             {% endfor %}
 

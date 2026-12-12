@@ -2,7 +2,7 @@
 from decimal import Decimal, InvalidOperation
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from apps.gastos.models import Gasto, CajaChica, MovimientoCajaChica
+from apps.gastos.models import CategoriaGasto, Gasto, CajaChica, MovimientoCajaChica
 
 @transaction.atomic
 def registrar_gasto_caja_chica(
@@ -17,6 +17,10 @@ def registrar_gasto_caja_chica(
 
     if monto <= 0 or monto != monto.quantize(Decimal("0.01")):
         raise ValidationError("Importe inválido.")
+
+    if (not categoria.activa or categoria.codigo_sistema == CategoriaGasto.CODIGO_NOMINA
+            or (categoria.empresa_id and categoria.empresa_id != sucursal.empresa_id)):
+        raise ValidationError("Elige una categoría activa disponible para esta caja chica.")
 
     caja = CajaChica.objects.select_for_update().get(
         sucursal=sucursal,

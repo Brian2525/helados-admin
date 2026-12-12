@@ -160,7 +160,7 @@ def registrar_pago(request, nomina_id):
     # Buscar categoría Nómina
     categoria_nomina = get_object_or_404(
         CategoriaGasto,
-        nombre__iexact="nómina",
+        codigo_sistema=CategoriaGasto.CODIGO_NOMINA,
         activa=True,
     )
 
@@ -273,7 +273,7 @@ class PagoNominaCreateView(ModulePermissionMixin,LoginRequiredMixin,CreateView):
 
         categoria_nomina = get_object_or_404(
             CategoriaGasto,
-            nombre__iexact="nómina",
+            codigo_sistema=CategoriaGasto.CODIGO_NOMINA,
             activa=True,
         )
 
