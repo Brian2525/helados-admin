@@ -608,6 +608,19 @@ def existencia_teorica_diaria(
 
 
 
+def existencias_actuales_por_variante(sucursal, *, instante=None):
+    """Devuelve las filas de existencia teórica por ID de variante al consultar."""
+    if instante is None:
+        instante = timezone.now()
+
+    existencias = existencia_teorica_diaria(
+        sucursal,
+        timezone.localdate(instante),
+        fecha_hora_fin=instante,
+    )
+    return {fila["variante"].pk: fila for fila in existencias}
+
+
 @transaction.atomic
 def realizar_recuento(
     *,

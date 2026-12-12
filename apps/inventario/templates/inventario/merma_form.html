@@ -243,69 +243,7 @@ Registrar merma
             </div>
 
 
-            <!-- RESUMEN -->
-
-            <div
-                class="
-                    mt-8
-                    rounded-2xl
-                    bg-red-50
-                    border border-red-100
-                    p-5
-                "
-            >
-
-                <p class="font-semibold text-red-900">
-                    Se descontará del inventario
-                </p>
-
-
-                <div
-                    class="
-                        flex
-                        items-center
-                        justify-between
-                        gap-4
-                        mt-4
-                    "
-                >
-
-                    <div>
-
-                        <p class="font-medium text-red-900">
-                            {{ variante.producto.nombre }}
-                        </p>
-
-                        <p class="text-sm text-red-700">
-                            {{ variante.nombre }}
-                        </p>
-
-                    </div>
-
-
-                    <div class="text-right">
-
-                        <p
-                            id="cantidad-preview"
-                            class="
-                                text-2xl
-                                font-bold
-                                text-red-900
-                            "
-                        >
-                            0
-                        </p>
-
-                        <p class="text-xs text-red-700">
-                            unidades
-                        </p>
-
-                    </div>
-
-                </div>
-
-            </div>
-
+            {% include "inventario/existencia_movimiento.html" with factor=-1 etiqueta_cantidad="Cantidad a descontar" %}
 
             <!-- BOTONES -->
 
@@ -365,14 +303,6 @@ Registrar merma
 
 document.addEventListener("DOMContentLoaded", function () {
 
-    const cantidadInput = document.getElementById(
-        "{{ form.cantidad.id_for_label }}"
-    );
-
-    const preview = document.getElementById(
-        "cantidad-preview"
-    );
-
     const motivoSelect = document.getElementById(
         "{{ form.motivo.id_for_label }}"
     );
@@ -380,36 +310,6 @@ document.addEventListener("DOMContentLoaded", function () {
     const observacionesInput = document.getElementById(
         "{{ form.observaciones.id_for_label }}"
     );
-
-
-    // ==========================================
-    // PREVIEW DE CANTIDAD
-    // ==========================================
-
-    function actualizarCantidad() {
-
-        const cantidad = parseFloat(
-            cantidadInput.value
-        ) || 0;
-
-        preview.textContent =
-            cantidad.toLocaleString(
-                "es-MX",
-                {
-                    maximumFractionDigits: 4
-                }
-            );
-
-    }
-
-
-    cantidadInput.addEventListener(
-        "input",
-        actualizarCantidad
-    );
-
-
-    actualizarCantidad();
 
 
     // ==========================================

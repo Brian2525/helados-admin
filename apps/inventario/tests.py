@@ -6,14 +6,21 @@ from django.test import TestCase
 Tests unitarios de fórmula. Además se requieren pruebas integrales Django
 con la BD real para fechas de corte, recetas y movimientos.
 """
+from datetime import datetime, timedelta
 from decimal import Decimal
+from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.test import SimpleTestCase
 from django.urls import reverse
+from django.utils import timezone
 from apps.sucursales.models import Sucursal
+from apps.ventas.models import Venta, VentaDetalle
 from apps.inventario.forms import MovimientoInventarioPOSForm
-from apps.inventario.models import MovimientoInventario, Producto, VarianteProducto
-from apps.inventario.services import calcular_saldo_desde_corte
+from apps.inventario.models import (
+    InventarioInicialAutorizado, InventarioInicialDetalle, MovimientoInventario,
+    Producto, VarianteProducto,
+)
+from apps.inventario.services import calcular_saldo_desde_corte, existencias_actuales_por_variante
 
 
 class SaldoDesdeCorteTests(SimpleTestCase):
@@ -92,3 +99,107 @@ class MovimientoInventarioVariantesTests(TestCase):
         respuesta = self.client.get(reverse("ventas:pos_nueva_venta"))
         self.assertContains(respuesta, "Cono sencillo")
         self.assertNotContains(respuesta, "Barquillo")
+
+
+class ExistenciasActualesTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.usuario = User.objects.create_user(username="inventario")
+        cls.centro = Sucursal.objects.create(nombre="Centro")
+        cls.norte = Sucursal.objects.create(nombre="Norte")
+        cls.sin_corte = Sucursal.objects.create(nombre="Sucursal sin corte")
+        topping = Producto.objects.create(nombre="Topping", controlar_inventario=True)
+        cls.oreo = VarianteProducto.objects.create(producto=topping, nombre="Oreo")
+        cls.nuez = VarianteProducto.objects.create(producto=topping, nombre="Nuez")
+        cls.instante = timezone.make_aware(datetime(2026, 12, 12, 13, 0))
+        for sucursal, cantidad in ((cls.centro, 10), (cls.norte, 0)):
+            corte = InventarioInicialAutorizado.objects.create(
+                sucursal=sucursal,
+                usuario=cls.usuario,
+                estado=InventarioInicialAutorizado.Estado.AUTORIZADO,
+                fecha_corte=cls.instante - timedelta(hours=3),
+            )
+            InventarioInicialDetalle.objects.create(inventario=corte, variante=cls.oreo, cantidad=cantidad)
+
+    def test_reutiliza_el_calculo_solo_hasta_el_instante_de_consulta(self):
+        MovimientoInventario.objects.create(
+            sucursal=self.centro, variante=self.oreo,
+            tipo=MovimientoInventario.TipoMovimiento.COMPRA, cantidad=3,
+            fecha_hora=self.instante - timedelta(hours=1),
+        )
+        MovimientoInventario.objects.create(
+            sucursal=self.centro, variante=self.oreo,
+            tipo=MovimientoInventario.TipoMovimiento.MERMA, cantidad=30,
+            fecha_hora=self.instante + timedelta(hours=1),
+        )
+        for fecha, cantidad in ((self.instante - timedelta(minutes=30), 2), (self.instante + timedelta(minutes=30), 20)):
+            venta = Venta.objects.create(
+                sucursal=self.centro, usuario=self.usuario, fecha_hora=fecha,
+                estado=Venta.EstadoVenta.CONFIRMADA, metodo_pago=Venta.MetodoPago.TARJETA,
+            )
+            VentaDetalle.objects.create(venta=venta, variante=self.oreo, cantidad=cantidad, precio_unitario=15)
+
+        with patch("apps.inventario.services.timezone.now", return_value=self.instante):
+            actual = existencias_actuales_por_variante(self.centro)[self.oreo.pk]
+        self.assertEqual(actual["cantidad_teorica"], Decimal("11"))
+        self.assertEqual(actual["consumo_teorico"], Decimal("2"))
+        self.assertEqual(actual["movimientos_netos"], Decimal("3"))
+
+    def test_distingue_cero_de_un_saldo_sin_inicializar_por_sucursal(self):
+        norte = existencias_actuales_por_variante(self.norte, instante=self.instante)
+        otra = existencias_actuales_por_variante(self.sin_corte, instante=self.instante)
+        self.assertEqual(norte[self.oreo.pk]["cantidad_teorica"], Decimal("0"))
+        self.assertFalse(norte[self.oreo.pk]["sin_inventario_inicial"])
+        for fila in (norte[self.nuez.pk], otra[self.oreo.pk]):
+            self.assertIsNone(fila["cantidad_teorica"])
+            self.assertTrue(fila["sin_inventario_inicial"])
+
+    def activar_sucursal(self, sucursal):
+        sucursal.usuarios.add(self.usuario)
+        self.client.force_login(self.usuario)
+        sesion = self.client.session
+        sesion["sucursal_activa_id"] = sucursal.pk
+        sesion.save()
+
+    def test_recepcion_y_merma_muestran_saldo_recalculado_al_confirmar(self):
+        self.activar_sucursal(self.centro)
+        InventarioInicialAutorizado.objects.filter(sucursal=self.centro).update(
+            fecha_corte=timezone.now() - timedelta(hours=1),
+        )
+        lista_recepcion = reverse("inventario:recepcion_list")
+        with patch("apps.inventario.views.existencias_actuales_por_variante", wraps=existencias_actuales_por_variante) as calcular:
+            respuesta = self.client.get(lista_recepcion)
+        calcular.assert_called_once_with(self.centro)
+        self.assertContains(respuesta, "Existencia teórica · 10 pzas")
+        recibir = reverse("inventario:recepcion_create", args=[self.oreo.pk])
+        respuesta = self.client.get(recibir)
+        self.assertEqual(respuesta.context["cantidad_teorica"], Decimal("10"))
+        self.assertContains(respuesta, 'data-factor="1"')
+        self.assertContains(respuesta, 'data-unidad="pzas"')
+        self.assertContains(respuesta, 'data-cantidad-campo="cantidad"')
+        self.assertContains(respuesta, 'input.addEventListener("input", actualizarExistencia)')
+
+        respuesta = self.client.post(recibir, {"cantidad": "5.0000"}, follow=True)
+        self.assertRedirects(respuesta, lista_recepcion)
+        self.assertContains(respuesta, "Saldo teórico actual: 15 pzas.")
+        self.assertContains(respuesta, "Existencia teórica · 15 pzas")
+
+        merma = reverse("inventario:merma_create", args=[self.oreo.pk])
+        respuesta = self.client.get(merma)
+        self.assertEqual(respuesta.context["cantidad_teorica"], Decimal("15"))
+        self.assertContains(respuesta, 'data-factor="-1"')
+        respuesta = self.client.post(merma, {"cantidad": "18", "motivo": "roto"}, follow=True)
+        self.assertRedirects(respuesta, reverse("inventario:merma_list"))
+        self.assertContains(respuesta, "Saldo teórico actual: -3 pzas.")
+        self.assertContains(respuesta, "Existencia teórica · -3 pzas")
+        self.assertEqual(set(MovimientoInventario.objects.values_list("tipo", "cantidad")), {
+            (MovimientoInventario.TipoMovimiento.COMPRA, Decimal("5")),
+            (MovimientoInventario.TipoMovimiento.MERMA, Decimal("18")),
+        })
+
+    def test_sin_corte_se_muestra_saldo_desconocido_en_el_formulario(self):
+        self.activar_sucursal(self.sin_corte)
+        respuesta = self.client.get(reverse("inventario:recepcion_create", args=[self.oreo.pk]))
+        self.assertIsNone(respuesta.context["cantidad_teorica"])
+        self.assertContains(respuesta, 'data-saldo=""')
+        self.assertContains(respuesta, "Sin inventario inicial")

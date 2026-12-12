@@ -46,6 +46,8 @@
 
     </div>
 
+    {% include "inventario/mensajes_movimiento.html" %}
+
     {% if grupos %}
 
         <!-- LISTADO DE CATEGORÍAS -->
@@ -132,7 +134,7 @@
                                     lg:grid-cols-4
                                     gap-3">
 
-                            {% for variante in grupo.variantes %}
+                            {% for variante, saldo in grupo.variantes %}
 
                                 <!-- TARJETA DE PRODUCTO -->
                                 <a
@@ -179,6 +181,8 @@
                                             {{ variante.nombre }}
 
                                         </h3>
+
+                                        <p class="mt-2 text-xs font-medium text-slate-600">Existencia teórica · {{ saldo }}</p>
 
                                     </div>
 

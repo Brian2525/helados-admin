@@ -71,11 +71,13 @@ from apps.core.mixins import (
 )
 from .services import (
     consumo_teorico_periodo,
+    existencias_actuales_por_variante,
     existencia_teorica_diaria,
     registrar_preparacion,
     registrar_entrada_inventario,
     registrar_merma,
 )
+from .presentacion import etiqueta_unidad_inventario, formatear_existencia
 
 
 class ProductoListView(ModulePermissionMixin, LoginRequiredMixin, ListView):
@@ -1042,180 +1044,54 @@ class PreparacionListView(
 
 
 
-class RecepcionMercanciaListView(
-    LoginRequiredMixin,
-    SucursalPermissionMixin,
-    SucursalActivaMixin,
-    TemplateView,
+class MovimientoInventarioCatalogoView(
+    LoginRequiredMixin, SucursalPermissionMixin, SucursalActivaMixin, TemplateView,
 ):
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        existencias = existencias_actuales_por_variante(self.request.sucursal_activa)
+        variantes = (
+            VarianteProducto.objects.filter(
+                activo=True, producto__activo=True, producto__controlar_inventario=True,
+            )
+            .select_related("producto__categoria")
+            .order_by("producto__categoria__nombre", "producto__categoria_id", "producto__nombre", "nombre")
+        )
 
+        grupos = []
+        for _, elementos in groupby(variantes, key=lambda variante: variante.producto.categoria_id):
+            variantes_grupo = list(elementos)
+            categoria = variantes_grupo[0].producto.categoria
+            grupos.append({
+                "categoria": categoria,
+                "nombre": categoria.nombre if categoria else "Sin categoría",
+                "variantes": [
+                    (variante, formatear_existencia(
+                        existencias.get(variante.pk, {}).get("cantidad_teorica"), variante.unidad_medida,
+                    ))
+                    for variante in variantes_grupo
+                ],
+                "total": len(variantes_grupo),
+            })
+
+        context["grupos"] = grupos
+        return context
+
+
+class RecepcionMercanciaListView(MovimientoInventarioCatalogoView):
     template_name = "inventario/recepcion_list.html"
 
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
 
-        # Obtener variantes activas con control de inventario.
-        variantes = list(
-            VarianteProducto.objects.filter(
-                activo=True,
-                producto__activo=True,
-                producto__controlar_inventario=True,
-            )
-            .select_related(
-                "producto",
-                "producto__categoria",
-            )
-            .order_by(
-                "producto__categoria__nombre",
-                "producto__categoria_id",
-                "producto__nombre",
-                "nombre",
-            )
-        )
-
-        grupos = []
-
-        # Agrupar variantes por categoría del producto.
-        for categoria_id, elementos in groupby(
-            variantes,
-            key=lambda v: v.producto.categoria_id
-        ):
-
-            variantes_grupo = list(elementos)
-
-            categoria = variantes_grupo[0].producto.categoria
-
-            grupos.append({
-                "categoria": categoria,
-                "nombre": (
-                    categoria.nombre
-                    if categoria
-                    else "Sin categoría"
-                ),
-                "variantes": variantes_grupo,
-                "total": len(variantes_grupo),
-            })
-
-        context["grupos"] = grupos
-
-        return context
-
-
-
-
-class RecepcionMercanciaCreateView(LoginRequiredMixin,SucursalPermissionMixin,SucursalActivaMixin,FormView,):
-
-    template_name = "inventario/recepcion_form.html"
-    form_class = RecepcionMercanciaForm
-
-    def get_variante(self):
-
-        return get_object_or_404(
-            VarianteProducto.objects.select_related("producto"),
-            id=self.kwargs["variante_id"],
-            activo=True,
-            producto__activo=True,
-            producto__controlar_inventario=True,
-        )
-
-    def get_context_data(self, **kwargs):
-
-        context = super().get_context_data(**kwargs)
-
-        context["variante"] = self.get_variante()
-
-        return context
-
-    def form_valid(self, form):
-
-        variante = self.get_variante()
-
-        movimiento = registrar_entrada_inventario(
-            sucursal=self.request.sucursal_activa,
-            variante=variante,
-            cantidad=form.cleaned_data["cantidad"],
-            usuario=self.request.user,
-            observaciones=(form.cleaned_data["observaciones"]),
-        )
-
-        messages.success(
-            self.request,
-            (f"Se recibieron " f"{movimiento.cantidad} " f"de {variante}."),
-        )
-
-        return redirect("inventario:recepcion_list")
-
-
-
-class MermaListView(
-    LoginRequiredMixin,
-    SucursalPermissionMixin,
-    SucursalActivaMixin,
-    TemplateView,
-):
-
+class MermaListView(MovimientoInventarioCatalogoView):
     template_name = "inventario/merma_list.html"
 
-    def get_context_data(self, **kwargs):
-        context = super().get_context_data(**kwargs)
 
-        # Obtener variantes activas con control de inventario
-        variantes = list(
-            VarianteProducto.objects.filter(
-                activo=True,
-                producto__activo=True,
-                producto__controlar_inventario=True,
-            )
-            .select_related(
-                "producto",
-                "producto__categoria",
-            )
-            .order_by(
-                "producto__categoria__nombre",
-                "producto__categoria_id",
-                "producto__nombre",
-                "nombre",
-            )
-        )
-
-        grupos = []
-
-        # Agrupar por categoría de producto
-        for categoria_id, elementos in groupby(
-            variantes,
-            key=lambda v: v.producto.categoria_id
-        ):
-            variantes_grupo = list(elementos)
-            categoria = variantes_grupo[0].producto.categoria
-
-            grupos.append({
-                "categoria": categoria,
-                "nombre": (
-                    categoria.nombre
-                    if categoria
-                    else "Sin categoría"
-                ),
-                "variantes": variantes_grupo,
-                "total": len(variantes_grupo),
-            })
-
-        context["grupos"] = grupos
-
-        return context
-
-
-class MermaCreateView(
-    LoginRequiredMixin,
-    SucursalPermissionMixin,
-    SucursalActivaMixin,
-    FormView,
+class MovimientoInventarioConSaldoView(
+    LoginRequiredMixin, SucursalPermissionMixin, SucursalActivaMixin, FormView,
 ):
-
-    template_name = "inventario/merma_form.html"
-    form_class = MermaForm
+    mensaje_movimiento = ""
 
     def get_variante(self):
-
         return get_object_or_404(
             VarianteProducto.objects.select_related("producto"),
             id=self.kwargs["variante_id"],
@@ -1224,33 +1100,65 @@ class MermaCreateView(
             producto__controlar_inventario=True,
         )
 
+    def get_saldo(self, variante):
+        existencias = existencias_actuales_por_variante(self.request.sucursal_activa)
+        return existencias.get(variante.pk, {}).get("cantidad_teorica")
+
     def get_context_data(self, **kwargs):
-
         context = super().get_context_data(**kwargs)
-
-        context["variante"] = self.get_variante()
-
+        variante = self.get_variante()
+        cantidad = self.get_saldo(variante)
+        context.update(
+            variante=variante,
+            cantidad_teorica=cantidad,
+            saldo_teorico=formatear_existencia(cantidad, variante.unidad_medida),
+            unidad_inventario=etiqueta_unidad_inventario(variante.unidad_medida),
+        )
         return context
 
+    def confirmar_movimiento(self, movimiento):
+        variante = movimiento.variante
+        unidad = variante.unidad_medida
+        cantidad = formatear_existencia(movimiento.cantidad, unidad)
+        saldo = formatear_existencia(self.get_saldo(variante), unidad)
+        mensaje = self.mensaje_movimiento.format(cantidad=cantidad, variante=variante.nombre)
+        messages.success(self.request, f"{mensaje} Saldo teórico actual: {saldo}.")
+        return redirect(self.success_url)
+
+
+class RecepcionMercanciaCreateView(MovimientoInventarioConSaldoView):
+    template_name = "inventario/recepcion_form.html"
+    form_class = RecepcionMercanciaForm
+    success_url = "inventario:recepcion_list"
+    mensaje_movimiento = "Se recibieron {cantidad} de {variante}."
+
     def form_valid(self, form):
+        movimiento = registrar_entrada_inventario(
+            sucursal=self.request.sucursal_activa,
+            variante=self.get_variante(),
+            cantidad=form.cleaned_data["cantidad"],
+            usuario=self.request.user,
+            observaciones=form.cleaned_data["observaciones"],
+        )
+        return self.confirmar_movimiento(movimiento)
 
-        variante = self.get_variante()
 
+class MermaCreateView(MovimientoInventarioConSaldoView):
+    template_name = "inventario/merma_form.html"
+    form_class = MermaForm
+    success_url = "inventario:merma_list"
+    mensaje_movimiento = "Se registró una merma de {cantidad} de {variante}."
+
+    def form_valid(self, form):
         movimiento = registrar_merma(
             sucursal=self.request.sucursal_activa,
-            variante=variante,
+            variante=self.get_variante(),
             cantidad=form.cleaned_data["cantidad"],
             motivo=form.cleaned_data["motivo"],
             observaciones=form.cleaned_data["observaciones"],
             usuario=self.request.user,
         )
-
-        messages.success(
-            self.request,
-            (f"Se registró una merma de " f"{movimiento.cantidad} de {variante}."),
-        )
-
-        return redirect("inventario:merma_list")
+        return self.confirmar_movimiento(movimiento)
 
 
 class CierreInventarioView(

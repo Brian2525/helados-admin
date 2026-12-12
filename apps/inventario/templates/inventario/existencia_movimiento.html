@@ -1,0 +1,32 @@
+{% load l10n %}
+<section class="mt-6 rounded-2xl border border-slate-200 bg-slate-50 p-5"
+         aria-labelledby="titulo-existencia-movimiento"
+         data-existencia-movimiento
+         data-saldo="{% if cantidad_teorica is not None %}{{ cantidad_teorica|unlocalize }}{% endif %}"
+         data-unidad="{{ unidad_inventario }}"
+         data-factor="{{ factor }}"
+         data-cantidad-campo="{{ form.cantidad.html_name }}">
+    <h2 id="titulo-existencia-movimiento" class="font-semibold text-slate-900">Existencia teórica</h2>
+    <dl class="mt-3 space-y-2 text-sm text-slate-700">
+        <div class="flex flex-wrap justify-between gap-2">
+            <dt>Existencia actual</dt>
+            <dd class="font-semibold" data-saldo-actual>{{ saldo_teorico }}</dd>
+        </div>
+        <div class="flex flex-wrap justify-between gap-2">
+            <dt>{{ etiqueta_cantidad }}</dt>
+            <dd data-cantidad-movimiento>0 {{ unidad_inventario }}</dd>
+        </div>
+        <div class="flex flex-wrap justify-between gap-2 border-t border-slate-200 pt-2 font-semibold">
+            <dt>Existencia estimada</dt>
+            <dd data-saldo-estimado aria-live="polite">
+                {% if cantidad_teorica is not None %}{{ saldo_teorico }}{% else %}—{% endif %}
+            </dd>
+        </div>
+    </dl>
+    <p data-saldo-negativo role="status" hidden class="mt-3 text-sm font-semibold text-red-700">
+        La merma dejaría una existencia teórica negativa.
+    </p>
+</section>
+<script>
+{% include "inventario/existencia_movimiento.js" %}
+</script>

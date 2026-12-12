@@ -156,51 +156,7 @@ Recibir mercancía
             </div>
 
 
-            <!-- RESUMEN -->
-
-            <div
-                class="
-                    mt-6
-                    rounded-2xl
-                    bg-green-50
-                    border border-green-100
-                    p-5
-                "
-            >
-
-                <p class="font-semibold text-green-900">
-                    Se agregará al inventario
-                </p>
-
-
-                <div
-                    class="
-                        flex
-                        justify-between
-                        items-center
-                        mt-3
-                    "
-                >
-
-                    <span class="text-green-800">
-                        {{ variante }}
-                    </span>
-
-                    <span
-                        id="cantidad-preview"
-                        class="
-                            text-2xl
-                            font-bold
-                            text-green-900
-                        "
-                    >
-                        0
-                    </span>
-
-                </div>
-
-            </div>
-
+            {% include "inventario/existencia_movimiento.html" with factor=1 etiqueta_cantidad="Cantidad recibida" %}
 
             <!-- BOTONES -->
 
@@ -251,45 +207,5 @@ Recibir mercancía
 </div>
 
 
-<script>
-
-document.addEventListener("DOMContentLoaded", function () {
-
-    const input = document.getElementById(
-        "{{ form.cantidad.id_for_label }}"
-    );
-
-    const preview = document.getElementById(
-        "cantidad-preview"
-    );
-
-
-    function actualizar() {
-
-        const cantidad = parseFloat(
-            input.value
-        ) || 0;
-
-        preview.textContent =
-            cantidad.toLocaleString(
-                "es-MX",
-                {
-                    maximumFractionDigits: 4
-                }
-            );
-
-    }
-
-
-    input.addEventListener(
-        "input",
-        actualizar
-    );
-
-    actualizar();
-
-});
-
-</script>
 
 {% endblock %}

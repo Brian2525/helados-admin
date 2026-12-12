@@ -39,6 +39,8 @@ from .services import construir_resumen_semanal
 from .models import Venta, VentaDetalle, CierreDiario
 from django.utils import timezone
 from apps.inventario.models import VarianteProducto, Producto, InventarioDiario, VarianteModificador
+from apps.inventario.presentacion import formatear_existencia
+from apps.inventario.services import existencias_actuales_por_variante
 from .forms import POSCobroForm
 from .services import reporte_ventas_periodo, resumen_ventas_dia, generar_venta_diaria, aplicar_promociones_venta, calcular_promociones_carrito
 
@@ -847,7 +849,30 @@ class POSNuevaVentaView(
     # CONSTRUIR CATÁLOGO PARA JAVASCRIPT
     # ==========================================
 
-    def construir_catalogo_pos(self, productos):
+    def etiqueta_existencia_variante(self, existencias, variante_id):
+        fila = existencias.get(variante_id)
+        if fila is None:
+            return None
+        return formatear_existencia(fila["cantidad_teorica"], fila["variante"].unidad_medida)
+
+    def etiqueta_existencia_producto(self, producto, variantes, existencias):
+        if not producto.controlar_inventario or not variantes:
+            return None
+        if len(variantes) == 1:
+            return variantes[0]["existencia"]
+
+        filas = [existencias.get(variante["id"]) for variante in variantes]
+        if any(fila is None for fila in filas):
+            return "Ver existencias"
+        cantidades = [fila["cantidad_teorica"] for fila in filas]
+        if all(cantidad is None for cantidad in cantidades):
+            return "Sin inventario inicial"
+        unidades = {fila["variante"].unidad_medida for fila in filas}
+        if len(unidades) != 1 or any(cantidad is None for cantidad in cantidades):
+            return "Ver existencias"
+        return formatear_existencia(sum(cantidades), unidades.pop())
+
+    def construir_catalogo_pos(self, productos, existencias):
 
         catalogo = {}
 
@@ -880,6 +905,8 @@ class POSNuevaVentaView(
 
                         "nombre": modificador.nombre,
 
+                        "existencia_insumo": self.etiqueta_existencia_variante(existencias, modificador.insumo_id),
+
                         "precio_extra": str(
                             config.precio_extra
                         ),
@@ -902,6 +929,8 @@ class POSNuevaVentaView(
 
                     "imagen": variante.imagen_pos_url,
 
+                    "existencia": self.etiqueta_existencia_variante(existencias, variante.pk),
+
                     "grupos": list(grupos.values()),
 
                 })
@@ -911,6 +940,8 @@ class POSNuevaVentaView(
                 "nombre": producto.nombre,
 
                 "variantes": variantes,
+
+                "existencia": self.etiqueta_existencia_producto(producto, variantes, existencias),
 
             }
 
@@ -923,16 +954,14 @@ class POSNuevaVentaView(
     def get(self, request):
 
         productos = list(self.get_productos())
-
-        catalogo = self.construir_catalogo_pos(
-            productos
-        )
+        existencias = existencias_actuales_por_variante(request.sucursal_activa)
+        catalogo = self.construir_catalogo_pos(productos, existencias)
 
         return render(
             request,
             self.template_name,
             {
-                "productos": productos,
+                "tarjetas_pos": [(producto, catalogo[str(producto.pk)]["existencia"]) for producto in productos],
                 "catalogo_pos": catalogo,
                 "sucursal_activa": request.sucursal_activa,
                 "pos_seccion": "venta",
