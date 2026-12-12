@@ -120,6 +120,15 @@ class MovimientoInventarioAdmin(admin.ModelAdmin):
 
     ordering = ("-fecha_hora", "-id")
 
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "variante":
+            kwargs["queryset"] = VarianteProducto.objects.filter(
+                activo=True,
+                producto__activo=True,
+                producto__controlar_inventario=True,
+            ).select_related("producto")
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
     def has_add_permission(self, request):
         return request.user.is_superuser
 

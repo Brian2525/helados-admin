@@ -465,13 +465,14 @@ class MovimientoInventarioPOSForm(forms.ModelForm):
             .filter(
                 activo=True,
                 producto__activo=True,
+                producto__controlar_inventario=True,
             )
             .select_related("producto")
             .order_by("producto__nombre", "nombre")
         )
 
         self.fields["variante"].empty_label = (
-            "Selecciona un producto"
+            "Selecciona una variante con control de inventario"
         )
 
         self.fields["motivo_merma"].required = False
