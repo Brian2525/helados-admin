@@ -128,6 +128,12 @@ class MovimientoInventarioAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+    def get_exclude(self, request, obj=None):
+        campos = tuple(super().get_exclude(request, obj) or ())
+        if obj is None:
+            return campos + ("venta", "venta_detalle")
+        return campos
     
 
 

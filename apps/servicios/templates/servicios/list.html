@@ -113,6 +113,10 @@ Servicios recurrentes
                         Monto estimado
                     </th>
 
+                    <th class="px-6 py-3 text-left text-xs font-semibold uppercase">
+                        Periodicidad
+                    </th>
+
                     <th class="px-6 py-3 text-center text-xs font-semibold uppercase">
                         Día de pago
                     </th>
@@ -155,11 +159,17 @@ Servicios recurrentes
                             {{ servicio.proveedor|default:"—" }}
                         </td>
 
-
                         <!-- MONTO -->
                         <td class="px-6 py-4 text-right font-semibold">
                             ${{ servicio.monto_estimado|floatformat:2 }}
                         </td>
+
+                        <td class="px-6 py-4">
+                            {{ servicio.intervalo_meses|default:"—" }} mes(es)
+                        </td>
+
+
+                        
 
 
                         <!-- DÍA DE PAGO -->
