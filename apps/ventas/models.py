@@ -34,6 +34,11 @@ class Venta(models.Model):
         related_name="ventas"
     )
 
+    corte_caja = models.ForeignKey(
+        "CorteCaja", on_delete=models.PROTECT, null=True, blank=True,
+        related_name="ventas",
+    )
+
     metodo_pago = models.CharField(
         max_length=20,
         choices=MetodoPago.choices
@@ -431,6 +436,48 @@ class ResumenSemanal(models.Model):
             f"{self.fecha_inicio} - {self.fecha_fin}"
         )
 
+
+
+class CorteCaja(models.Model):
+    class Tipo(models.TextChoices):
+        MANUAL = "manual", "Manual"
+        AUTOMATICO = "automatico", "Automático"
+
+    sucursal = models.ForeignKey(Sucursal, on_delete=models.PROTECT, related_name="cortes_caja")
+    fecha = models.DateField()
+    responsable = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    creado_en = models.DateTimeField(default=timezone.now)
+    tipo = models.CharField(max_length=15, choices=Tipo.choices, default=Tipo.MANUAL)
+    verificado = models.BooleanField(default=False)
+    fondo_cambio = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("200.00"))
+    efectivo = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    tarjeta = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    otro = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
+    efectivo_contado = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    observacion_verificacion = models.TextField(blank=True)
+    verificado_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT,
+        null=True, blank=True, related_name="cortes_verificados",
+    )
+    verificado_en = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["fecha", "creado_en", "pk"]
+        indexes = [models.Index(fields=["sucursal", "fecha"])]
+
+    @property
+    def total(self):
+        return self.efectivo + self.tarjeta + self.otro
+
+    @property
+    def efectivo_esperado(self):
+        return self.efectivo + self.fondo_cambio
+
+    @property
+    def diferencia_efectivo(self):
+        if self.efectivo_contado is None:
+            return None
+        return self.efectivo_contado - self.efectivo_esperado
 
 
 class VentaDiaria(models.Model):

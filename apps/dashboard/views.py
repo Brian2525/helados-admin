@@ -5,7 +5,7 @@ from django.utils import timezone
 from django.db.models import Sum
 from django.views.generic import TemplateView
 from apps.gastos.models import Gasto
-from apps.ventas.models import ResumenSemanal, VentaDiaria, Venta
+from apps.ventas.models import ResumenSemanal, VentaDiaria, Venta, CorteCaja
 from apps.sucursales.models import Sucursal
 from apps.servicios.models import ServicioRecurrente, PagoServicio
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -352,5 +352,9 @@ class DashboardView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequired
             if sucursal_id
             else None
         )
+
+        context["cortes_automaticos_pendientes"] = self.filtrar_por_sucursal_usuario(
+            CorteCaja.objects.filter(tipo=CorteCaja.Tipo.AUTOMATICO, verificado=False)
+        ).select_related("sucursal").order_by("-fecha")[:20]
 
         return context

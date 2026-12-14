@@ -1,467 +1,72 @@
 {% extends "core/base_pos.html" %}
-
-
 {% load l10n %}
-
-
-{% block title %}
-Cierre de caja
-{% endblock %}
-
+{% block title %}Corte de caja{% endblock %}
 {% block content %}
-
 <div class="max-w-3xl mx-auto px-4 py-6">
+  <h1 class="text-3xl font-bold">Corte de caja</h1>
+  <p class="text-gray-600">{{ request.sucursal_activa.nombre }} · {{ fecha|date:"d/m/Y" }}</p>
+  {% for message in messages %}<p class="my-3 p-3 rounded bg-blue-50">{{ message }}</p>{% endfor %}
 
-    <!-- ENCABEZADO -->
+  {% if cortes_no_iniciados %}
+    <p class="mt-6 p-4 bg-yellow-50">El nuevo flujo de cortes aún no está activo para esta fecha.</p>
+  {% else %}
+    <section class="mt-6 bg-white border rounded-xl p-5">
+      <h2 class="text-xl font-semibold">Corte {{ numero_siguiente }} · Ventas pendientes</h2>
+      <p>Ventas: {{ resumen.numero_ventas }}</p>
+      <p>Total pendiente: ${{ resumen.total|floatformat:2 }}</p>
+      <p>Efectivo: ${{ resumen.efectivo|floatformat:2 }}</p>
+      <p>Tarjeta: ${{ resumen.tarjeta|floatformat:2 }}</p>
+      <p>Otro: ${{ resumen.otro|floatformat:2 }}</p>
+      <p>Fondo de cambio: ${{ resumen.fondo_cambio|floatformat:2 }}</p>
+      <p class="font-semibold">Efectivo esperado en caja: ${{ resumen.efectivo_esperado|floatformat:2 }}</p>
+      <p class="text-sm text-gray-600">El fondo permanece en caja y no se suma a las ventas.</p>
+    </section>
 
-    <div class="mb-6">
-
-        <h1 class="text-3xl font-bold text-gray-900">
-            Cierre de caja
-        </h1>
-
-        <p class="mt-2 text-gray-500">
-
-            {{ request.sucursal_activa.nombre }}
-
-            ·
-
-            {{ fecha|date:"d/m/Y" }}
-
-        </p>
-
-    </div>
-
-
-    {% if messages %}
-
-        {% for message in messages %}
-
-            <div
-                class="
-                    mb-6
-                    bg-green-50
-                    border border-green-200
-                    text-green-800
-                    rounded-xl
-                    px-5 py-4
-                "
-            >
-                {{ message }}
-            </div>
-
-        {% endfor %}
-
+    {% if puede_cortar %}
+      <form method="post" class="mt-5 bg-white border rounded-xl p-5">
+        {% csrf_token %}
+        <label for="{{ form.efectivo_contado.id_for_label }}" class="block font-semibold mb-2">Efectivo contado, incluido el fondo ($)</label>
+        {{ form.efectivo_contado }}
+        {% for error in form.efectivo_contado.errors %}<p class="text-red-600">{{ error }}</p>{% endfor %}
+        <p class="mt-3">Diferencia: <strong id="diferencia-efectivo">—</strong></p>
+        <p>Efectivo a retirar: <strong id="efectivo-retirar">—</strong></p>
+        <p>Fondo restante: <strong id="fondo-restante">$200.00</strong></p>
+        <button type="submit" class="mt-5 w-full bg-blue-600 text-white font-bold py-4 rounded-xl">Guardar corte {{ numero_siguiente }}</button>
+      </form>
+    {% else %}
+      <p class="mt-5 p-4 bg-blue-50 rounded">No hay ventas pendientes para otro corte.</p>
     {% endif %}
 
-
-    <!-- ESTADO -->
-
-    {% if venta_diaria %}
-
-        <div
-            class="
-                mb-6
-                bg-blue-50
-                border border-blue-200
-                rounded-xl
-                p-4
-            "
-        >
-
-            <p class="font-semibold text-blue-900">
-                ✓ Ya existe un cierre de caja de hoy
-            </p>
-
-            <p class="text-sm text-blue-700 mt-1">
-                Puedes volver a cerrar para actualizarlo
-                si hubo ventas posteriores.
-            </p>
-
+    <section class="mt-6 bg-white border rounded-xl p-5">
+      <h2 class="text-xl font-semibold mb-3">Cortes de hoy</h2>
+      {% for corte in cortes %}
+        <div class="border-t py-3">
+          <p class="font-semibold">Corte {{ corte.numero }} · {{ corte.creado_en|date:"H:i" }} · {{ corte.responsable.get_username }}</p>
+          <p>Total: ${{ corte.total|floatformat:2 }} · {% if corte.verificado %}Verificado{% else %}Pendiente de verificación{% endif %}</p>
+          {% if corte.efectivo_contado != None %}
+            <p>Efectivo contado: ${{ corte.efectivo_contado|floatformat:2 }} · Diferencia: ${{ corte.diferencia|floatformat:2 }}</p>
+            <p>Efectivo a retirar: ${{ corte.efectivo_a_retirar|floatformat:2 }} · Fondo restante: ${{ corte.fondo_cambio|floatformat:2 }}</p>
+          {% endif %}
         </div>
-
-    {% endif %}
-
-
-    <!-- RESUMEN -->
-
-    <div
-        class="
-            bg-white
-            border border-gray-200
-            rounded-2xl
-            shadow-sm
-            overflow-hidden
-        "
-    >
-
-        <div class="p-6 border-b">
-
-            <div class="text-sm text-gray-500">
-                Venta total
-            </div>
-
-            <div
-                class="
-                    text-4xl
-                    font-bold
-                    text-gray-900
-                    mt-1
-                "
-            >
-                ${{ resumen.total|floatformat:2 }}
-            </div>
-
-        </div>
-
-
-        <div class="divide-y divide-gray-100">
-
-            <div
-                class="
-                    flex
-                    justify-between
-                    items-center
-                    px-6 py-5
-                "
-            >
-
-                <span class="text-gray-600">
-                    Efectivo
-                </span>
-
-                <span class="text-xl font-bold">
-                    ${{ resumen.efectivo|floatformat:2 }}
-                </span>
-
-            </div>
-
-
-            <div
-                class="
-                    flex
-                    justify-between
-                    items-center
-                    px-6 py-5
-                "
-            >
-
-                <span class="text-gray-600">
-                    Tarjeta
-                </span>
-
-                <span class="text-xl font-bold">
-                    ${{ resumen.tarjeta|floatformat:2 }}
-                </span>
-
-            </div>
-
-
-            <div
-                class="
-                    flex
-                    justify-between
-                    items-center
-                    px-6 py-5
-                "
-            >
-
-                <span class="text-gray-600">
-                    Otro
-                </span>
-
-                <span class="text-xl font-bold">
-                    ${{ resumen.otro|floatformat:2 }}
-                </span>
-
-            </div>
-
-        </div>
-
-    </div>
-
-
-    <!-- ESTADÍSTICAS -->
-
-    <div class="grid grid-cols-2 gap-4 mt-5">
-
-        <div
-            class="
-                bg-white
-                border
-                rounded-xl
-                p-5
-            "
-        >
-
-            <div class="text-sm text-gray-500">
-                Transacciones
-            </div>
-
-            <div class="text-2xl font-bold mt-1">
-                {{ resumen.numero_ventas }}
-            </div>
-
-        </div>
-
-
-        <div
-            class="
-                bg-white
-                border
-                rounded-xl
-                p-5
-            "
-        >
-
-            <div class="text-sm text-gray-500">
-                Ticket promedio
-            </div>
-
-            <div class="text-2xl font-bold mt-1">
-                ${{ resumen.ticket_promedio|floatformat:2 }}
-            </div>
-
-        </div>
-
-    </div>
-
-
-    <!-- CONFIRMACIÓN -->
-
-    <div
-        class="
-            mt-6
-            bg-yellow-50
-            border border-yellow-200
-            rounded-xl
-            p-4
-        "
-    >
-
-        <p class="text-sm text-yellow-800">
-
-            El cierre se calculará automáticamente
-            utilizando las ventas confirmadas registradas
-            en el POS.
-
-        </p>
-
-    </div>
-
-
-    
-        <form method="post" class="mt-6">
-
-            {% csrf_token %}
-
-            {% if not venta_diaria %}
-
-                <!-- CAPTURA DE EFECTIVO -->
-
-                <div class="bg-white border border-gray-200
-                            rounded-2xl p-6 mb-6">
-
-                    <h2 class="text-xl font-bold text-gray-900 mb-2">
-                        Conteo de efectivo
-                    </h2>
-
-                    <p class="text-sm text-gray-500 mb-5">
-                        Cuenta el dinero en caja e ingresa
-                        el monto total encontrado.
-                    </p>
-
-                    <label for="{{ form.efectivo_contado.id_for_label }}"
-                        class="block text-sm font-semibold
-                                text-gray-700 mb-2">
-                        Efectivo contado ($)
-                    </label>
-
-                    {{ form.efectivo_contado }}
-
-                    <div class="mt-5 bg-gray-50 rounded-xl p-4">
-
-                    <div class="flex justify-between mb-3">
-                        <span>Efectivo esperado</span>
-                        <strong>
-                            ${{ resumen.efectivo|floatformat:2 }}
-                        </strong>
-                    </div>
-
-                    <div class="flex justify-between">
-                        <span>Diferencia</span>
-
-                        <strong id="diferencia-efectivo"
-                                class="text-xl">
-                            —
-                        </strong>
-                    </div>
-
-                    <p id="mensaje-diferencia"
-                    class="mt-3 text-sm text-gray-500">
-                        Ingresa el efectivo contado.
-                    </p>
-
-                </div>
-
-                   
-
-                    <p id="mensaje-diferencia"
-                    class="text-sm mt-3 text-gray-500">
-                        Ingresa el efectivo contado.
-                    </p>
-
-                </div>
-
-
-
-                    {% for error in form.efectivo_contado.errors %}
-                        <p class="text-red-600 text-sm mt-2">
-                            {{ error }}
-                        </p>
-                    {% endfor %}
-
-                    <p class="mt-4 text-sm text-gray-500">
-                        Efectivo esperado según POS:
-                        <strong>
-                            ${{ resumen.efectivo|floatformat:2 }}
-                        </strong>
-                    </p>
-
-                </div>
-
-                <button
-                    type="submit"
-                    class="w-full bg-blue-600 hover:bg-blue-700
-                        text-white text-lg font-bold
-                        py-4 rounded-xl">
-
-                    Guardar cierre de caja
-
-                </button>
-
-            {% else %}
-
-                <div class="bg-blue-50 border border-blue-200
-                            rounded-xl p-5 mb-6">
-
-                    <p class="font-semibold text-blue-900">
-                        Caja cerrada
-                    </p>
-
-                    <p class="text-sm text-blue-700 mt-2">
-                        Efectivo registrado:
-                        ${{ venta_diaria.efectivo_contado|floatformat:2 }}
-                    </p>
-
-                    {% if venta_diaria and venta_diaria.diferencia_efectivo != None %}
-
-                    <p>
-                        Diferencia:
-                        ${{ venta_diaria.diferencia_efectivo|floatformat:2 }}
-                    </p>
-
-                {% endif %}
-
-                    <p class="text-sm text-blue-700 mt-2">
-                        Este cierre ya fue registrado y no puede
-                        modificarse desde el punto de venta.
-                    </p>
-
-                </div>
-
-            {% endif %}
-
-            <div class="mt-4 text-center">
-
-                <a href="{% url 'ventas:pos_nueva_venta' %}"
-                class="inline-flex items-center justify-center
-                        w-full border border-gray-300
-                        bg-white hover:bg-gray-50
-                        text-gray-700 font-semibold
-                        py-4 rounded-xl">
-
-                    ← Regresar a ventas
-
-                </a>
-
-            </div>
-
-        </form>
-
-
+      {% empty %}<p>Aún no hay cortes.</p>{% endfor %}
+    </section>
+  {% endif %}
+  <a href="{% url 'ventas:pos_nueva_venta' %}" class="block mt-5 text-center border rounded-xl py-4">Regresar a ventas</a>
 </div>
-
-
-
+{% if puede_cortar %}
 <script>
 (function () {
-
-    const input = document.getElementById(
-        "efectivo-contado"
-    );
-
-    const diferencia = document.getElementById(
-        "diferencia-efectivo"
-    );
-
-    const mensaje = document.getElementById(
-        "mensaje-diferencia"
-    );
-
-    const esperado = Number(
-        "{{ resumen.efectivo|unlocalize }}"
-    );
-
-    if (!input || !diferencia || !mensaje ||
-        !Number.isFinite(esperado)) {
-        console.error("Error inicializando cálculo de caja");
-        return;
-    }
-
-    function actualizar() {
-
-        if (input.value.trim() === "" ||
-            !input.checkValidity()) {
-
-            diferencia.textContent = "—";
-            mensaje.textContent = "Ingresa un monto válido.";
-            return;
-        }
-
-        const contado = Number(input.value);
-
-        const centavos =
-            Math.round(contado * 100) -
-            Math.round(esperado * 100);
-
-        const resultado = centavos / 100;
-
-        diferencia.textContent =
-            resultado.toLocaleString("es-MX", {
-                style: "currency",
-                currency: "MXN"
-            });
-
-        if (centavos === 0) {
-            diferencia.className = "text-xl font-bold text-green-600";
-            mensaje.textContent = "✓ El efectivo coincide.";
-        }
-        else if (centavos < 0) {
-            diferencia.className = "text-xl font-bold text-red-600";
-            mensaje.textContent = "Faltante de efectivo.";
-        }
-        else {
-            diferencia.className = "text-xl font-bold text-amber-600";
-            mensaje.textContent = "Sobrante de efectivo.";
-        }
-    }
-
-    input.addEventListener("input", actualizar);
-
-    actualizar();
-
-})();
+  const input = document.getElementById("efectivo-contado");
+  const esperado = Number("{{ resumen.efectivo_esperado|unlocalize }}");
+  const diferencia = document.getElementById("diferencia-efectivo");
+  const retirar = document.getElementById("efectivo-retirar");
+  input.addEventListener("input", function () {
+    if (!input.value || !input.checkValidity()) { diferencia.textContent = "—"; retirar.textContent = "—"; return; }
+    const contado = Math.round(Number(input.value) * 100);
+    diferencia.textContent = ((contado - Math.round(esperado * 100)) / 100).toFixed(2);
+    retirar.textContent = (Math.max(contado - 20000, 0) / 100).toFixed(2);
+  });
+}());
 </script>
-
+{% endif %}
 {% endblock %}

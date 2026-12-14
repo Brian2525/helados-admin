@@ -53,6 +53,8 @@ deploy.sh
 
 # Playwright MCP
 .playwright-mcp/
+.local_backups/
+artifacts/
 playwright-report/
 test-results/
 
