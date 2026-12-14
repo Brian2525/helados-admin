@@ -47,3 +47,14 @@ helados/settings.py
 deploy.sh
 .sh
 
+# Serena MCP
+.serena/cache/
+.serena/project.local.yml
+
+# Playwright MCP
+.playwright-mcp/
+playwright-report/
+test-results/
+
+# Variables de entorno
+.env
