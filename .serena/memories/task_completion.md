@@ -1,0 +1,1 @@
+Tras cambiar código: `python manage.py check`, pruebas relacionadas (`python manage.py test apps.<modulo>`), revisar `git diff` y estado. Para interfaz, Playwright en entorno local/de prueba, consola y peticiones fallidas; POS en escritorio y tablet. No ejecutar migraciones sin autorización. Informar resultados reales y verificación manual.

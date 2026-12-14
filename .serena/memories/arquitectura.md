@@ -1,0 +1,1 @@
+Proyecto Django monolítico; rutas en `helados/urls.py` y `apps/*/urls.py`. Modelos por app; lógica relevante en `services.py`, especialmente inventario, ventas, promociones, gastos, nómina y reportes (`services/collectors`). `apps/ventas/views.py` implementa flujo POS y cierres. Datos locales SQLite. `mantenimiento` existe pero no está instalado. Ver `mem:multiempresa_permisos`.

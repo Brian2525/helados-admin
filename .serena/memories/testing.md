@@ -1,0 +1,1 @@
+Django TestCase/SimpleTestCase en `apps/*/tests.py`; `apps/reportes/tests/` separa vistas, servicios y collectors. Casos visibles: existencias POS/inventario, categorías de gastos, reportes mensuales. Ejecutar `python manage.py check` y `python manage.py test apps.<modulo>` en entorno con dependencias; no ejecutar migraciones sobre BD de trabajo. Ver `mem:task_completion`.

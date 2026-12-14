@@ -1,0 +1,1 @@
+Django 5.2.5 fijado en `requirements.txt`; Python 3.10 declarado en `AGENTS.md`. Dependencias relevantes: django-allauth, django-tailwind, Stripe. Configuración en `helados/settings.py`, base local SQLite (`db.sqlite3`), zona `America/Mexico_City`.
