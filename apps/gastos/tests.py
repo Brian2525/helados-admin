@@ -1,19 +1,21 @@
 from datetime import date
+from decimal import Decimal
 
-from django.contrib.auth.models import User
+from django.contrib.auth.models import AnonymousUser, Permission, User
 from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 
 from apps.compras.forms import CuentaPorPagarForm
 from apps.compras.models import Proveedor
+from apps.core.permissions import tiene_permiso_operacion
 from apps.reportes.services.collectors.gastos import obtener_metricas_gastos
 from apps.servicios.forms import ServicioRecurrenteForm
 from apps.servicios.models import PagoServicio, ServicioRecurrente
 from apps.sucursales.models import Empresa, Sucursal
 
 from .forms import GastoCajaChicaForm, GastoForm
-from .models import CategoriaGasto, Gasto
+from .models import CajaChica, CategoriaGasto, Gasto, MovimientoCajaChica
 
 
 class CatalogosDeGastosTests(TestCase):
@@ -130,3 +132,150 @@ class CatalogosDeGastosTests(TestCase):
         self.assertEqual(respuesta.status_code, 200)
         self.assertIn("servicio", respuesta.context["form"].errors)
         self.assertFalse(PagoServicio.objects.exists())
+
+
+class AutorizacionReposicionCajaChicaTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.propietario = User.objects.create_user("propietario_reposicion")
+        cls.sin_permiso = User.objects.create_user("sin_permiso_reposicion")
+        cls.sin_acceso = User.objects.create_user("sin_acceso_reposicion")
+        cls.ajeno = User.objects.create_user("ajeno_reposicion")
+
+        cls.empresa = Empresa.objects.create(nombre="Empresa reposicion", propietario=cls.propietario)
+        cls.otra_empresa = Empresa.objects.create(nombre="Otra empresa reposicion", propietario=cls.ajeno)
+        cls.sucursal = Sucursal.objects.create(nombre="Sucursal reposicion", empresa=cls.empresa)
+        cls.otra_sucursal = Sucursal.objects.create(nombre="Sucursal ajena reposicion", empresa=cls.otra_empresa)
+        cls.sucursal.usuarios.add(cls.sin_permiso)
+
+        permiso = Permission.objects.get(
+            content_type__app_label="gastos",
+            codename="puede_reponer_caja_chica",
+        )
+        cls.propietario.user_permissions.add(permiso)
+        cls.sin_acceso.user_permissions.add(permiso)
+        cls.ajeno.user_permissions.add(permiso)
+
+        for sucursal, usuario in (
+            (cls.sucursal, cls.propietario),
+            (cls.otra_sucursal, cls.ajeno),
+        ):
+            caja = CajaChica.objects.create(
+                sucursal=sucursal,
+                fondo_objetivo=Decimal("200.00"),
+                saldo_actual=Decimal("80.00"),
+            )
+            MovimientoCajaChica.objects.create(
+                caja_chica=caja,
+                tipo=MovimientoCajaChica.TipoMovimiento.APERTURA,
+                monto=Decimal("80.00"),
+                saldo_anterior=Decimal("0.00"),
+                saldo_nuevo=Decimal("80.00"),
+                usuario=usuario,
+            )
+
+    def seleccionar_sucursal(self, usuario, sucursal, empresa):
+        self.client.force_login(usuario)
+        sesion = self.client.session
+        sesion["empresa_activa_id"] = empresa.pk
+        sesion["sucursal_activa_id"] = sucursal.pk
+        sesion.save()
+
+    def registrar_reposicion(self):
+        return self.client.post(
+            reverse("gastos:caja_chica_reponer"),
+            {"monto": "25.50", "observaciones": "Prueba de autorizacion"},
+        )
+
+    def estado_cajas(self):
+        return {
+            caja.sucursal_id: (
+                caja.saldo_actual,
+                list(caja.movimientos.order_by("pk").values_list(
+                    "pk", "tipo", "monto", "saldo_anterior", "saldo_nuevo"
+                )),
+            )
+            for caja in CajaChica.objects.all()
+        }
+
+    def test_usuario_sin_permiso_recibe_403_sin_modificar_cajas(self):
+        self.seleccionar_sucursal(self.sin_permiso, self.sucursal, self.empresa)
+        estado_inicial = self.estado_cajas()
+
+        respuesta = self.registrar_reposicion()
+
+        self.assertEqual(self.estado_cajas(), estado_inicial)
+        self.assertEqual(respuesta.status_code, 403)
+
+    def test_usuario_autorizado_registra_exactamente_una_reposicion(self):
+        self.seleccionar_sucursal(self.propietario, self.sucursal, self.empresa)
+        estado_ajeno = self.estado_cajas()[self.otra_sucursal.pk]
+
+        respuesta = self.registrar_reposicion()
+
+        self.assertEqual(respuesta.status_code, 302)
+        caja = CajaChica.objects.get(sucursal=self.sucursal)
+        self.assertEqual(caja.saldo_actual, Decimal("105.50"))
+        movimientos = list(caja.movimientos.order_by("pk"))
+        self.assertEqual(len(movimientos), 2)
+        reposicion = movimientos[-1]
+        self.assertEqual(reposicion.tipo, MovimientoCajaChica.TipoMovimiento.REPOSICION)
+        self.assertEqual(reposicion.monto, Decimal("25.50"))
+        self.assertEqual(reposicion.saldo_anterior, Decimal("80.00"))
+        self.assertEqual(reposicion.saldo_nuevo, Decimal("105.50"))
+        self.assertEqual(reposicion.usuario, self.propietario)
+        self.assertEqual(self.estado_cajas()[self.otra_sucursal.pk], estado_ajeno)
+
+    def test_usuario_sin_acceso_a_sucursal_no_modifica_cajas(self):
+        self.seleccionar_sucursal(self.sin_acceso, self.sucursal, self.empresa)
+        estado_inicial = self.estado_cajas()
+
+        respuesta = self.registrar_reposicion()
+
+        self.assertEqual(self.estado_cajas(), estado_inicial)
+        self.assertRedirects(
+            respuesta, reverse("sucursales:seleccionar_sucursal"),
+            fetch_redirect_response=False,
+        )
+
+    def test_usuario_de_otra_empresa_no_modifica_caja_ajena(self):
+        self.seleccionar_sucursal(self.ajeno, self.sucursal, self.otra_empresa)
+        estado_inicial = self.estado_cajas()
+
+        respuesta = self.registrar_reposicion()
+
+        self.assertEqual(self.estado_cajas(), estado_inicial)
+        self.assertRedirects(
+            respuesta, reverse("sucursales:seleccionar_sucursal"),
+            fetch_redirect_response=False,
+        )
+
+    def test_anonimo_se_redirige_a_login_sin_modificar_cajas(self):
+        estado_inicial = self.estado_cajas()
+
+        respuesta = self.registrar_reposicion()
+
+        self.assertEqual(self.estado_cajas(), estado_inicial)
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertIn("/login/", respuesta.url)
+
+    def test_helper_rechaza_anonimo_y_sucursal_ausente(self):
+        permiso = "gastos.puede_reponer_caja_chica"
+
+        self.assertFalse(tiene_permiso_operacion(AnonymousUser(), permiso, self.sucursal))
+        self.assertFalse(tiene_permiso_operacion(self.propietario, permiso, None))
+
+    def test_helper_exige_permiso_y_acceso_a_sucursal(self):
+        permiso = "gastos.puede_reponer_caja_chica"
+
+        for usuario, permitido in (
+            (self.propietario, True),
+            (self.sin_permiso, False),
+            (self.sin_acceso, False),
+            (self.ajeno, False),
+        ):
+            with self.subTest(usuario=usuario.username):
+                self.assertEqual(
+                    tiene_permiso_operacion(usuario, permiso, self.sucursal),
+                    permitido,
+                )

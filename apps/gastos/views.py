@@ -17,7 +17,7 @@ from apps.servicios.models import ServicioRecurrente, PagoServicio
 from .models import CategoriaGasto, Gasto, CajaChica, MovimientoCajaChica
 from .forms import CategoriaGastoForm, GastoForm, GastoCajaChicaForm
 from .services import registrar_gasto_caja_chica, ingresar_dinero_caja_chica
-from django.contrib.auth.mixins import LoginRequiredMixin
+from django.contrib.auth.mixins import LoginRequiredMixin, UserPassesTestMixin
 from apps.sucursales.models import Sucursal
 from apps.compras.models import CuentaPorPagar
 from apps.nomina.models import Empleado, Nomina
@@ -578,6 +578,7 @@ class ReponerCajaChicaView(
     LoginRequiredMixin,
     SucursalPermissionMixin,
     SucursalActivaMixin,
+    UserPassesTestMixin,
     View,
 ):
     def test_func(self):
