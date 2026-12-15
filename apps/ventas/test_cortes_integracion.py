@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from apps.inventario.models import MovimientoInventario
 from apps.sucursales.models import Empresa, Sucursal
+from apps.ventas.caja_config import FONDO_CAMBIO
 from apps.ventas.models import CierreDiario, CorteCaja, Venta, VentaDiaria
 from apps.ventas.services_cortes import generar_corte_caja
 
@@ -44,24 +45,27 @@ class CortesPOSIntegracionTests(TestCase):
 
     def test_tres_cortes_fondo_y_consolidado_sin_duplicar_inventario(self):
         self.venta("100.00", Venta.MetodoPago.EFECTIVO)
-        self.assertContains(self.client.get(self.url), "Corte 1")
-        self.client.post(self.url, {"efectivo_contado": "300.00"})
+        respuesta = self.client.get(self.url)
+        self.assertContains(respuesta, "Corte 1")
+        self.assertEqual(respuesta.context["resumen"]["fondo_cambio"], FONDO_CAMBIO)
+        self.assertContains(respuesta, 'const fondoCentavos = Math.round(Number("400.00") * 100)')
+        self.client.post(self.url, {"efectivo_contado": "500.00"})
         self.venta("25.00", Venta.MetodoPago.TARJETA)
         self.assertContains(self.client.get(self.url), "Corte 2")
-        self.client.post(self.url, {"efectivo_contado": "200.00"})
+        self.client.post(self.url, {"efectivo_contado": "400.00"})
         self.venta("10.00", Venta.MetodoPago.EFECTIVO)
-        self.client.post(self.url, {"efectivo_contado": "210.00"})
-        self.client.post(self.url, {"efectivo_contado": "200.00"})
+        self.client.post(self.url, {"efectivo_contado": "410.00"})
+        self.client.post(self.url, {"efectivo_contado": "400.00"})
         cortes = list(CorteCaja.objects.filter(sucursal=self.sucursal, fecha=self.fecha))
         self.assertEqual([c.total for c in cortes], [Decimal("100.00"), Decimal("25.00"), Decimal("10.00")])
-        self.assertTrue(all(c.fondo_cambio == Decimal("200.00") for c in cortes))
+        self.assertTrue(all(c.fondo_cambio == FONDO_CAMBIO for c in cortes))
         self.assertEqual(VentaDiaria.objects.get(sucursal=self.sucursal, fecha=self.fecha).total, Decimal("135.00"))
         self.assertEqual(MovimientoInventario.objects.count(), 0)
         self.assertEqual(Venta.objects.filter(corte_caja__isnull=False).count(), 3)
 
     def test_ventas_posteriores_al_cierre_y_aislamiento(self):
         self.venta("100.00", Venta.MetodoPago.EFECTIVO)
-        self.client.post(self.url, {"efectivo_contado": "300.00"})
+        self.client.post(self.url, {"efectivo_contado": "500.00"})
         CierreDiario.objects.create(
             sucursal=self.sucursal, fecha=self.fecha, responsable=self.usuario,
             estado=CierreDiario.Estado.COMPLETADO,
@@ -71,7 +75,7 @@ class CortesPOSIntegracionTests(TestCase):
         respuesta = self.client.get(reverse("ventas:cierre_diario_flow"))
         self.assertContains(respuesta, "pendiente(s) de conciliación")
         self.assertEqual(respuesta.context["ventas_pendientes_corte"], 1)
-        self.client.post(self.url, {"efectivo_contado": "200.00"})
+        self.client.post(self.url, {"efectivo_contado": "400.00"})
         self.assertEqual(CorteCaja.objects.filter(sucursal=self.sucursal).count(), 2)
         self.assertEqual(Venta.objects.get(sucursal=self.otra).corte_caja_id, None)
 
@@ -79,7 +83,7 @@ class CortesPOSIntegracionTests(TestCase):
         otro = get_user_model().objects.create_user(username="sin_acceso")
         self.client.force_login(otro)
         self.venta("10.00", Venta.MetodoPago.EFECTIVO)
-        respuesta = self.client.post(self.url, {"efectivo_contado": "210.00"})
+        respuesta = self.client.post(self.url, {"efectivo_contado": "410.00"})
         self.assertNotEqual(respuesta.status_code, 200)
         self.assertEqual(CorteCaja.objects.count(), 0)
 
@@ -130,17 +134,17 @@ class VerificacionAutomaticaTests(TestCase):
 
     def test_admin_verifica_una_vez_sin_alterar_ventas(self):
         self.client.force_login(self.admin)
-        self.assertContains(self.client.get(self.url), "Efectivo esperado: $300")
-        self.client.post(self.url, {"efectivo_contado": "290.00", "observacion": "Faltan diez"})
+        self.assertContains(self.client.get(self.url), "Efectivo esperado: $500")
+        self.client.post(self.url, {"efectivo_contado": "490.00", "observacion": "Faltan diez"})
         self.corte.refresh_from_db()
         self.assertTrue(self.corte.verificado)
         self.assertEqual(self.corte.diferencia_efectivo, Decimal("-10.00"))
         self.assertEqual(self.corte.verificado_por, self.admin)
         self.assertIsNotNone(self.corte.verificado_en)
         self.assertEqual(self.corte.observacion_verificacion, "Faltan diez")
-        self.client.post(self.url, {"efectivo_contado": "300.00"})
+        self.client.post(self.url, {"efectivo_contado": "500.00"})
         self.corte.refresh_from_db()
-        self.assertEqual(self.corte.efectivo_contado, Decimal("290.00"))
+        self.assertEqual(self.corte.efectivo_contado, Decimal("490.00"))
         self.assertEqual(self.corte.total, Decimal("100.00"))
         self.assertEqual(VentaDiaria.objects.get(sucursal=self.sucursal, fecha=self.corte.fecha).total, Decimal("100.00"))
         self.assertEqual(MovimientoInventario.objects.count(), 0)
@@ -148,7 +152,7 @@ class VerificacionAutomaticaTests(TestCase):
     def test_vendedor_no_puede_verificar(self):
         self.client.force_login(self.vendedor)
         self.assertEqual(self.client.get(self.url).status_code, 403)
-        self.assertEqual(self.client.post(self.url, {"efectivo_contado": "300.00"}).status_code, 403)
+        self.assertEqual(self.client.post(self.url, {"efectivo_contado": "500.00"}).status_code, 403)
         self.corte.refresh_from_db()
         self.assertFalse(self.corte.verificado)
 
@@ -157,12 +161,12 @@ class VerificacionAutomaticaTests(TestCase):
         Empresa.objects.create(nombre="Otra empresa", propietario=otro_admin)
         self.client.force_login(otro_admin)
         self.assertEqual(self.client.get(self.url).status_code, 403)
-        self.assertEqual(self.client.post(self.url, {"efectivo_contado": "300.00"}).status_code, 403)
+        self.assertEqual(self.client.post(self.url, {"efectivo_contado": "500.00"}).status_code, 403)
         self.corte.refresh_from_db()
         self.assertFalse(self.corte.verificado)
 
     def test_anonimo_no_puede_verificar(self):
         self.assertEqual(self.client.get(self.url).status_code, 302)
-        self.assertEqual(self.client.post(self.url, {"efectivo_contado": "300.00"}).status_code, 302)
+        self.assertEqual(self.client.post(self.url, {"efectivo_contado": "500.00"}).status_code, 302)
         self.corte.refresh_from_db()
         self.assertFalse(self.corte.verificado)

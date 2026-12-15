@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from apps.sucursales.models import Sucursal
 from apps.sucursales.acceso import empresas_administrables
+from .caja_config import FONDO_CAMBIO
 from .models import CorteCaja, Venta, VentaDiaria
 
 
@@ -40,8 +41,8 @@ def resumen_pendiente_corte(*, sucursal, fecha):
     return {
         "numero_ventas": ventas.count(), "efectivo": efectivo,
         "tarjeta": tarjeta, "otro": total - efectivo - tarjeta, "total": total,
-        "efectivo_esperado": efectivo + Decimal("200.00"),
-        "fondo_cambio": Decimal("200.00"),
+        "efectivo_esperado": efectivo + FONDO_CAMBIO,
+        "fondo_cambio": FONDO_CAMBIO,
     }
 
 
@@ -75,7 +76,7 @@ def generar_corte_caja(*, sucursal, usuario, fecha, fecha_transicion,
     corte = CorteCaja.objects.create(
         sucursal=sucursal, responsable=usuario, fecha=fecha, tipo=tipo,
         verificado=tipo == CorteCaja.Tipo.MANUAL and efectivo_contado is not None,
-        fondo_cambio=Decimal("200.00"), efectivo=efectivo,
+        fondo_cambio=FONDO_CAMBIO, efectivo=efectivo,
         tarjeta=tarjeta, otro=otro, efectivo_contado=efectivo_contado,
     )
     actualizadas = Venta.objects.filter(
