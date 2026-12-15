@@ -19,3 +19,11 @@ pendientes de ayer. No es necesario instalar otro servicio.
 El corte automático queda pendiente de verificación física y aparece en el dashboard
 administrativo. El administrador autorizado ingresa el efectivo contado y una
 observación; el total vendido y los importes originales del corte no cambian.
+
+Para identificar la venta confirmada anterior a la transición, consultar las ventas
+de la sucursal y fecha afectadas en el historial de ventas (VEN-05, VEN-06 y VEN-07).
+Comparar ID, fecha y hora, método de pago, importe y estado con el ticket y con el
+consolidado `VentaDiaria` de ese día. Una venta anterior a `CAJA_CORTES_DESDE` puede
+tener `corte_caja_id` vacío: eso no implica que esté sin cobrar ni autoriza a crear
+otro corte. Guardar la referencia del ID y las evidencias fuera de Git; no modificar
+la venta, el consolidado ni los importes históricos para reconciliarla.

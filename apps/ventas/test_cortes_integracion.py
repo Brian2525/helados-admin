@@ -151,3 +151,18 @@ class VerificacionAutomaticaTests(TestCase):
         self.assertEqual(self.client.post(self.url, {"efectivo_contado": "300.00"}).status_code, 403)
         self.corte.refresh_from_db()
         self.assertFalse(self.corte.verificado)
+
+    def test_administrador_de_otra_empresa_no_puede_verificar(self):
+        otro_admin = get_user_model().objects.create_user(username="admin_ajeno")
+        Empresa.objects.create(nombre="Otra empresa", propietario=otro_admin)
+        self.client.force_login(otro_admin)
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.assertEqual(self.client.post(self.url, {"efectivo_contado": "300.00"}).status_code, 403)
+        self.corte.refresh_from_db()
+        self.assertFalse(self.corte.verificado)
+
+    def test_anonimo_no_puede_verificar(self):
+        self.assertEqual(self.client.get(self.url).status_code, 302)
+        self.assertEqual(self.client.post(self.url, {"efectivo_contado": "300.00"}).status_code, 302)
+        self.corte.refresh_from_db()
+        self.assertFalse(self.corte.verificado)
