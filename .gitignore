@@ -60,3 +60,4 @@ test-results/
 
 # Variables de entorno
 .env
+artifacts/
