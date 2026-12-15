@@ -5,13 +5,13 @@ from django.utils import timezone
 from django.db import transaction
 
 from apps.sucursales.models import Sucursal
-from apps.ventas.models import VentaDiaria
+from apps.ventas.models import CorteCaja
 from django.contrib.auth import get_user_model
 
 
 
 # Ajusta el import a la ubicación real de tu servicio
-from apps.ventas.services import generar_venta_diaria
+from apps.ventas.services_cortes import generar_corte_caja, fecha_transicion_cortes
 
 
 class Command(BaseCommand):
@@ -21,6 +21,9 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
 
         fecha = timezone.localdate() - timedelta(days=1)
+        if fecha < fecha_transicion_cortes():
+            self.stdout.write("Fecha anterior a la transición; no se generan cortes.")
+            return
 
         User = get_user_model()
 
@@ -38,21 +41,21 @@ class Command(BaseCommand):
         for sucursal in sucursales:
 
             try:
-                venta_diaria, creada = generar_venta_diaria(
+                corte = generar_corte_caja(
                     sucursal=sucursal,
                     usuario=usuario_sistema,
                     fecha=fecha,
-                    efectivo_contado=None,
-                    tipo_registro=VentaDiaria.TipoRegistro.AUTOMATICO,
+                    fecha_transicion=fecha_transicion_cortes(),
+                    tipo=CorteCaja.Tipo.AUTOMATICO,
                 )
 
-                if creada:
+                if corte:
 
                     creados += 1
 
                     self.stdout.write(
                         self.style.SUCCESS(
-                            f"Cierre creado: {sucursal.nombre} - {fecha}"
+                            f"Corte automático creado: {sucursal.nombre} - {fecha}"
                         )
                     )
 
@@ -61,7 +64,7 @@ class Command(BaseCommand):
                     existentes += 1
 
                     self.stdout.write(
-                        f"Cierre existente: {sucursal.nombre} - {fecha}"
+                        f"Sin ventas pendientes: {sucursal.nombre} - {fecha}"
                     )
 
             except Exception as error:

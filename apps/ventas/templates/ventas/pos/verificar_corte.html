@@ -1,0 +1,30 @@
+{% extends "core/base_dashboard.html" %}
+{% block title %}Verificar corte automático{% endblock %}
+{% block content %}
+<div class="max-w-xl mx-auto p-6 bg-white border rounded-xl">
+  <h1 class="text-2xl font-bold">Verificar corte automático</h1>
+  <p>{{ corte.sucursal.nombre }} · {{ corte.fecha|date:"d/m/Y" }}</p>
+  <p>Registrado por: {{ corte.responsable.get_username }}</p>
+  <p>Total vendido: ${{ corte.total|floatformat:2 }}</p>
+  <p>Efectivo de ventas: ${{ corte.efectivo|floatformat:2 }}</p>
+  <p>Fondo de cambio: ${{ corte.fondo_cambio|floatformat:2 }}</p>
+  <p class="font-semibold">Efectivo esperado: ${{ corte.efectivo_esperado|floatformat:2 }}</p>
+  {% for message in messages %}<p class="mt-3 text-amber-700">{{ message }}</p>{% endfor %}
+  {% if corte.verificado %}
+    <p class="mt-4 text-green-700">Verificado por {{ corte.verificado_por.get_username }} el {{ corte.verificado_en|date:"d/m/Y H:i" }}.</p>
+    <p>Efectivo contado: ${{ corte.efectivo_contado|floatformat:2 }}</p>
+    <p>Diferencia: ${{ corte.diferencia_efectivo|floatformat:2 }}</p>
+    <p>Observación: {{ corte.observacion_verificacion|default:"Sin observación" }}</p>
+  {% else %}
+    <form method="post" class="mt-5">
+      {% csrf_token %}
+      <label class="block font-semibold" for="{{ form.efectivo_contado.id_for_label }}">Efectivo contado, incluido el fondo</label>
+      {{ form.efectivo_contado }}
+      {% for error in form.efectivo_contado.errors %}<p class="text-red-700">{{ error }}</p>{% endfor %}
+      <label class="block font-semibold mt-4" for="observacion">Observación</label>
+      <textarea id="observacion" name="observacion" class="w-full border rounded p-2" rows="3"></textarea>
+      <button type="submit" class="mt-4 w-full bg-blue-700 text-white py-3 rounded">Confirmar verificación</button>
+    </form>
+  {% endif %}
+</div>
+{% endblock %}

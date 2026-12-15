@@ -36,7 +36,12 @@ from apps.sucursales.models import Sucursal
 from django.contrib.auth.mixins import LoginRequiredMixin
 from apps.core.mixins import SucursalQuerysetMixin, SucursalFormMixin,ModulePermissionMixin, SucursalPermissionMixin, SucursalActivaMixin
 from .services import construir_resumen_semanal
-from .models import Venta, VentaDetalle, CierreDiario
+from .models import Venta, VentaDetalle, CierreDiario, CorteCaja
+from .services_cortes import (
+    fecha_transicion_cortes, resumen_pendiente_corte,
+    generar_corte_caja, ventas_pendientes_corte,
+    verificar_corte_automatico, usuario_puede_verificar_corte,
+)
 from django.utils import timezone
 from apps.inventario.models import VarianteProducto, Producto, InventarioDiario, VarianteModificador
 from apps.inventario.presentacion import formatear_existencia
@@ -2073,10 +2078,29 @@ class CierreCajaView(
         fecha = self.get_fecha()
         sucursal = self.request.sucursal_activa
 
-        resumen = resumen_ventas_dia(
-            sucursal=sucursal,
-            fecha=fecha,
-        )
+        if fecha < fecha_transicion_cortes():
+            context["cortes_no_iniciados"] = True
+            context["fecha"] = fecha
+            context["resumen"] = None
+            context["cortes"] = []
+            context["puede_cortar"] = False
+            context["form"] = kwargs.get("form", CierreCajaForm())
+            return context
+
+        resumen = resumen_pendiente_corte(sucursal=sucursal, fecha=fecha)
+        cortes = list(CorteCaja.objects.filter(
+            sucursal=sucursal, fecha=fecha,
+        ).select_related("responsable"))
+        for numero, corte in enumerate(cortes, 1):
+            corte.numero = numero
+            corte.diferencia = (
+                corte.efectivo_contado - corte.efectivo - corte.fondo_cambio
+                if corte.efectivo_contado is not None else None
+            )
+            corte.efectivo_a_retirar = (
+                max(corte.efectivo_contado - corte.fondo_cambio, Decimal("0.00"))
+                if corte.efectivo_contado is not None else None
+            )
 
         venta_diaria = VentaDiaria.objects.filter(
             sucursal=sucursal,
@@ -2086,6 +2110,9 @@ class CierreCajaView(
         context["fecha"] = fecha
         context["resumen"] = resumen
         context["venta_diaria"] = venta_diaria
+        context["cortes"] = cortes
+        context["puede_cortar"] = resumen["numero_ventas"] > 0
+        context["numero_siguiente"] = len(cortes) + 1
 
         context["form"] = kwargs.get(
             "form",
@@ -2100,17 +2127,15 @@ class CierreCajaView(
         fecha = self.get_fecha()
         sucursal = request.sucursal_activa
 
-        # Evitar modificar un cierre existente
-        if VentaDiaria.objects.filter(
-            sucursal=sucursal,
-            fecha=fecha,
+        if fecha < fecha_transicion_cortes():
+            messages.warning(request, "El nuevo flujo de cortes aún no está activo.")
+            return redirect("ventas:cierre_caja")
+
+        if not ventas_pendientes_corte(
+            sucursal=sucursal, fecha=fecha,
+            fecha_transicion=fecha_transicion_cortes(),
         ).exists():
-
-            messages.warning(
-                request,
-                "Esta caja ya fue cerrada."
-            )
-
+            messages.warning(request, "No hay ventas pendientes de corte.")
             return redirect("ventas:cierre_caja")
 
         # Validar formulario
@@ -2131,58 +2156,22 @@ class CierreCajaView(
             "efectivo_contado"
         ]
 
-        # Obtener efectivo esperado del POS
-        resumen = resumen_ventas_dia(
-            sucursal=sucursal,
-            fecha=fecha,
-        )
-
-        efectivo_esperado = resumen["efectivo"]
-
-        diferencia = (
-            efectivo_contado - efectivo_esperado
-        )
-
-        # Registrar cierre
-        venta_diaria, creada = generar_venta_diaria(
-            sucursal=sucursal,
-            usuario=request.user,
-            fecha=fecha,
-            efectivo_contado=efectivo_contado,
-        )
-
-        if creada:
-
-            if diferencia == Decimal("0.00"):
-
-                messages.success(
-                    request,
-                    "Cierre registrado. "
-                    "El efectivo coincide correctamente."
-                )
-
-            elif diferencia < 0:
-
-                messages.warning(
-                    request,
-                    f"Cierre registrado con un faltante "
-                    f"de ${abs(diferencia):.2f}."
-                )
-
-            else:
-
-                messages.warning(
-                    request,
-                    f"Cierre registrado con un sobrante "
-                    f"de ${diferencia:.2f}."
-                )
-
-        else:
-
-            messages.warning(
-                request,
-                "Esta caja ya tenía un cierre registrado."
+        from django.core.exceptions import ValidationError
+        try:
+            corte = generar_corte_caja(
+                sucursal=sucursal, usuario=request.user, fecha=fecha,
+                fecha_transicion=fecha_transicion_cortes(),
+                efectivo_contado=efectivo_contado,
             )
+        except ValidationError as error:
+            messages.error(request, " ".join(error.messages))
+            return redirect("ventas:cierre_caja")
+
+        if corte is None:
+            messages.warning(request, "No hay ventas pendientes de corte.")
+        else:
+            diferencia = efectivo_contado - corte.efectivo - corte.fondo_cambio
+            messages.success(request, f"Corte registrado. Diferencia: ${diferencia:.2f}.")
 
         return redirect("ventas:cierre_diario_flow")
 
@@ -2279,6 +2268,42 @@ class ReporteCierreDiarioView(LoginRequiredMixin,SucursalPermissionMixin,Templat
 
 
 
+class VerificarCorteAutomaticoView(LoginRequiredMixin, View):
+    template_name = "ventas/pos/verificar_corte.html"
+
+    def get_corte(self, request, corte_id):
+        corte = get_object_or_404(
+            CorteCaja.objects.select_related("sucursal", "responsable", "verificado_por"),
+            pk=corte_id, tipo=CorteCaja.Tipo.AUTOMATICO,
+        )
+        if not usuario_puede_verificar_corte(usuario=request.user, sucursal=corte.sucursal):
+            raise PermissionDenied("No puedes verificar cortes de esta sucursal.")
+        return corte
+
+    def get(self, request, corte_id):
+        corte = self.get_corte(request, corte_id)
+        return render(request, self.template_name, {
+            "corte": corte, "form": CierreCajaForm(),
+        })
+
+    def post(self, request, corte_id):
+        corte = self.get_corte(request, corte_id)
+        form = CierreCajaForm(request.POST)
+        if not form.is_valid():
+            return render(request, self.template_name, {"corte": corte, "form": form})
+        try:
+            verificar_corte_automatico(
+                corte_id=corte.pk, usuario=request.user,
+                efectivo_contado=form.cleaned_data["efectivo_contado"],
+                observacion=request.POST.get("observacion", ""),
+            )
+        except ValidationError as error:
+            messages.error(request, " ".join(error.messages))
+            return redirect("ventas:verificar_corte_automatico", corte_id=corte.pk)
+        messages.success(request, "Corte automático verificado.")
+        return redirect("dashboard:home")
+
+
 class CierreDiarioFlowView(
     LoginRequiredMixin,
     SucursalPermissionMixin,
@@ -2299,12 +2324,24 @@ class CierreDiarioFlowView(
             fecha=fecha,
         ).first()
 
-        caja_completada = (
-            venta_diaria is not None
-            and venta_diaria.efectivo_contado is not None
-            and venta_diaria.tipo_registro
-                == VentaDiaria.TipoRegistro.MANUAL
-        )
+        if fecha >= fecha_transicion_cortes():
+            cortes = CorteCaja.objects.filter(sucursal=sucursal, fecha=fecha)
+            pendientes = ventas_pendientes_corte(
+                sucursal=sucursal, fecha=fecha,
+                fecha_transicion=fecha_transicion_cortes(),
+            ).count()
+            caja_completada = (
+                cortes.exists() and pendientes == 0
+                and not cortes.filter(verificado=False).exists()
+            )
+        else:
+            pendientes = 0
+            caja_completada = (
+                venta_diaria is not None
+                and venta_diaria.efectivo_contado is not None
+                and venta_diaria.tipo_registro
+                    == VentaDiaria.TipoRegistro.MANUAL
+            )
 
         # =====================================
         # 2. VALIDAR INVENTARIO
@@ -2342,6 +2379,7 @@ class CierreDiarioFlowView(
 
         return {
             "caja_completada": caja_completada,
+            "ventas_pendientes_corte": pendientes,
             "inventario_completado": inventario_completado,
             "variantes_pendientes": len(faltantes_captura),
             "puede_finalizar": (

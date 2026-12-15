@@ -19,6 +19,7 @@ from .views import (
     #POS - Punto de venta
     POSNuevaVentaView,
     POSCobroView,
+    VerificarCorteAutomaticoView,
     POSVentaExitosaView,
     POSMasView,
     POSTransaccionesView,
@@ -68,6 +69,7 @@ urlpatterns = [
     path("pos/mas/",POSMasView.as_view(),name="pos_mas"),
     path("pos/resumen-dia/",POSResumenDiaView.as_view(),name="pos_resumen_dia"),
     path("pos/cierre-caja/",CierreCajaView.as_view(),name="cierre_caja",),
+    path("pos/cortes/<int:corte_id>/verificar/", VerificarCorteAutomaticoView.as_view(), name="verificar_corte_automatico"),
     path("pos/calcular-promociones/",POSCalcularPromocionesView.as_view(),name="pos_calcular_promociones",
 ),
 

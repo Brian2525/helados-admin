@@ -13,6 +13,17 @@ Dashboard
 
     <div class="flex-1 p-6">
 
+    {% if cortes_automaticos_pendientes %}
+    <div class="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-5 text-amber-900">
+        <h2 class="font-bold">Cortes automáticos pendientes de verificación física</h2>
+        {% for corte in cortes_automaticos_pendientes %}
+        <p>{{ corte.sucursal.nombre }} · {{ corte.fecha|date:"d/m/Y" }} · ${{ corte.total|floatformat:2 }}
+          <a class="underline font-semibold" href="{% url 'ventas:verificar_corte_automatico' corte.id %}">Verificar</a>
+        </p>
+        {% endfor %}
+    </div>
+    {% endif %}
+
 
 
     <!-- Filtros -->

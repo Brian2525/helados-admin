@@ -1,4 +1,7 @@
 
+from apps.sucursales.acceso import sucursales_del_usuario
+
+
 def tiene_permiso_operacion(user, permiso, sucursal=None):
     """
     Valida permisos de operaciones del ERP.
@@ -13,7 +16,7 @@ def tiene_permiso_operacion(user, permiso, sucursal=None):
     # Primero validar acceso a sucursal.
     # Esta función debe usar las mismas reglas
     # que SucursalPermissionMixin.
-    if not usuario_puede_acceder_sucursal(user, sucursal):
+    if not sucursales_del_usuario(user).filter(pk=sucursal.pk).exists():
         return False
 
     return user.has_perm(permiso)
