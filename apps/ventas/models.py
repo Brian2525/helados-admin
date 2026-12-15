@@ -13,6 +13,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 from apps.promociones.models import Promocion
+from .caja_config import FONDO_CAMBIO
 
 
 
@@ -449,7 +450,7 @@ class CorteCaja(models.Model):
     creado_en = models.DateTimeField(default=timezone.now)
     tipo = models.CharField(max_length=15, choices=Tipo.choices, default=Tipo.MANUAL)
     verificado = models.BooleanField(default=False)
-    fondo_cambio = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("200.00"))
+    fondo_cambio = models.DecimalField(max_digits=12, decimal_places=2, default=FONDO_CAMBIO)
     efectivo = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     tarjeta = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
     otro = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal("0.00"))
