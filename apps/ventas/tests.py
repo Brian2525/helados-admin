@@ -104,6 +104,43 @@ class ExistenciasCatalogoPOSTests(TestCase):
         self.assertEqual(respuesta.status_code, 200)
         self.assertEqual(respuesta.json()["total"], "12.00")
 
+    def test_aviso_agrupa_variantes_bajo_minimo_y_respeta_sucursal(self):
+        VarianteProducto.objects.filter(pk=self.oreo.pk).update(stock_minimo_preparacion=5)
+        VarianteProducto.objects.filter(pk=self.nuez.pk).update(stock_minimo_preparacion=2)
+        self.activar(self.centro)
+        respuesta = self.client.get(self.url)
+        self.assertEqual([item["nombre"] for item in respuesta.context["por_preparar"]], ["Toppings · Nuez"])
+        self.assertContains(respuesta, "Preparar Toppings · Nuez · quedan 0 pzas")
+        self.assertContains(respuesta, 'id="modal-preparar"', count=1)
+
+        self.activar(self.norte)
+        respuesta = self.client.get(self.url)
+        self.assertEqual([item["nombre"] for item in respuesta.context["por_preparar"]], ["Toppings · Oreo"])
+        self.assertNotContains(respuesta, "Preparar Toppings · Nuez")
+
+    def test_aviso_desaparece_al_alcanzar_minimo_y_sin_configuracion(self):
+        self.activar(self.norte)
+        self.assertNotContains(self.client.get(self.url), 'id="modal-preparar"')
+        VarianteProducto.objects.filter(pk=self.oreo.pk).update(stock_minimo_preparacion=5)
+        self.assertContains(self.client.get(self.url), "Preparar Toppings · Oreo · quedan 3 pzas")
+        InventarioInicialDetalle.objects.filter(
+            inventario__sucursal=self.norte, variante=self.oreo,
+        ).update(cantidad=5)
+        self.assertNotContains(self.client.get(self.url), 'id="modal-preparar"')
+
+    def test_aviso_aparece_una_vez_por_cada_mitad_del_dia(self):
+        self.activar(self.norte)
+        VarianteProducto.objects.filter(pk=self.oreo.pk).update(stock_minimo_preparacion=5)
+        fecha = timezone.localdate()
+        manana = timezone.make_aware(timezone.datetime.combine(fecha, timezone.datetime.min.time().replace(hour=9)))
+        tarde = manana.replace(hour=15)
+        with patch("apps.ventas.views.timezone.localtime", return_value=manana):
+            self.assertContains(self.client.get(self.url), 'id="modal-preparar"')
+            self.assertNotContains(self.client.get(self.url), 'id="modal-preparar"')
+        with patch("apps.ventas.views.timezone.localtime", return_value=tarde):
+            self.assertContains(self.client.get(self.url), 'id="modal-preparar"')
+            self.assertNotContains(self.client.get(self.url), 'id="modal-preparar"')
+
     def test_el_catalogo_recargado_refleja_el_consumo_despues_del_cobro(self):
         self.activar(self.centro)
         producto_id = str(self.oreo.producto_id)

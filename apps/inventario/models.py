@@ -3,6 +3,7 @@ from apps.sucursales.models import Sucursal
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 from django.utils import timezone
 from decimal import Decimal
 
@@ -409,6 +410,16 @@ class VarianteProducto(models.Model):
     choices=UnidadMedida.choices,
     default=UnidadMedida.UNIDAD,
 )
+
+    stock_minimo_preparacion = models.DecimalField(
+        "Stock mínimo para preparación",
+        max_digits=12,
+        decimal_places=4,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        help_text="Avisar en el POS cuando la existencia de una sucursal sea menor. Dejar vacío para no avisar.",
+    )
 
     @property
     def imagen_pos_url(self):

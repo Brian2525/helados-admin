@@ -69,7 +69,7 @@ class VarianteModificadorInline(admin.TabularInline):
 
 
 class VarianteProductoAdmin(admin.ModelAdmin):
-    list_display = ("nombre", "producto", "activo")
+    list_display = ("nombre", "producto", "stock_minimo_preparacion", "activo")
     list_filter = ("activo", "producto")
     search_fields = ("nombre","producto__nombre")
 

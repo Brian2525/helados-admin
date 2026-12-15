@@ -961,6 +961,31 @@ class POSNuevaVentaView(
         productos = list(self.get_productos())
         existencias = existencias_actuales_por_variante(request.sucursal_activa)
         catalogo = self.construir_catalogo_pos(productos, existencias)
+        por_preparar = []
+        for variante in self.get_variantes().filter(
+            producto__controlar_inventario=True,
+            stock_minimo_preparacion__isnull=False,
+        ):
+            fila = existencias.get(variante.pk)
+            if fila is None or fila["cantidad_teorica"] is None:
+                continue
+            cantidad = fila["cantidad_teorica"]
+            if cantidad < variante.stock_minimo_preparacion:
+                por_preparar.append({
+                    "nombre": f"{variante.producto.nombre} · {variante.nombre}",
+                    "existencia": formatear_existencia(cantidad, variante.unidad_medida),
+                })
+        if por_preparar:
+            ahora = timezone.localtime()
+            periodo = "manana" if ahora.hour < 12 else "tarde"
+            clave_aviso = (
+                f"aviso_preparacion_{request.user.pk}_{request.sucursal_activa.pk}"
+            )
+            valor_aviso = f"{ahora.date().isoformat()}_{periodo}"
+            if request.session.get(clave_aviso) == valor_aviso:
+                por_preparar = []
+            else:
+                request.session[clave_aviso] = valor_aviso
 
         return render(
             request,
@@ -968,6 +993,7 @@ class POSNuevaVentaView(
             {
                 "tarjetas_pos": [(producto, catalogo[str(producto.pk)]["existencia"]) for producto in productos],
                 "catalogo_pos": catalogo,
+                "por_preparar": por_preparar,
                 "sucursal_activa": request.sucursal_activa,
                 "pos_seccion": "venta",
             }
