@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from apps.sucursales.models import Sucursal
 from apps.sucursales.acceso import empresas_administrables
-from .caja_config import FONDO_CAMBIO
+from .caja_config import CAJA_CORTES_DESDE, FONDO_CAMBIO
 from .models import CorteCaja, Venta, VentaDiaria
 
 
@@ -25,7 +25,7 @@ def ventas_pendientes_corte(*, sucursal, fecha, fecha_transicion):
 
 
 def fecha_transicion_cortes():
-    return settings.CAJA_CORTES_DESDE
+    return getattr(settings, "CAJA_CORTES_DESDE", CAJA_CORTES_DESDE)
 
 
 def resumen_pendiente_corte(*, sucursal, fecha):

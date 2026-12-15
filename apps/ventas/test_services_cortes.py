@@ -1,5 +1,7 @@
 from datetime import timedelta
 from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -7,14 +9,19 @@ from django.test import TestCase
 from django.utils import timezone
 
 from apps.sucursales.models import Empresa, Sucursal
-from apps.ventas.caja_config import FONDO_CAMBIO
+from apps.ventas.caja_config import CAJA_CORTES_DESDE, FONDO_CAMBIO
 from apps.ventas.models import CorteCaja, Venta, VentaDiaria
 from apps.ventas.services_cortes import (
-    anulaciones_posteriores_corte, generar_corte_caja, ventas_pendientes_corte,
+    anulaciones_posteriores_corte, fecha_transicion_cortes, generar_corte_caja,
+    ventas_pendientes_corte,
 )
 
 
 class CortesCajaServiceTests(TestCase):
+    def test_fecha_transicion_sin_setting_usa_configuracion_de_caja(self):
+        with patch("apps.ventas.services_cortes.settings", SimpleNamespace()):
+            self.assertEqual(fecha_transicion_cortes(), CAJA_CORTES_DESDE)
+
     def setUp(self):
         self.usuario = get_user_model().objects.create_user(username="cajero_prueba")
         self.empresa = Empresa.objects.create(nombre="Empresa prueba", propietario=self.usuario)
