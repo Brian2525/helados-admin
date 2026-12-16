@@ -1,4 +1,5 @@
 from django.urls import reverse
+from .capacitacion import perfiles_capacitacion
 from apps.sucursales.acceso import (
     EMPRESA_ACTIVA,
     empresa_activa,
@@ -11,15 +12,22 @@ from apps.sucursales.acceso import (
 def sidebar_menu(request):
 
     if not request.user.is_authenticated:
-        return {"sidebar_menu": []}
+        return {"sidebar_menu": [], "capacitacion_autorizada": False}
 
     perfil = getattr(request.user, "perfil", None)
+    capacitacion_autorizada = bool(perfiles_capacitacion(request.user))
     empresa = empresa_activa(request)
     empresas = list(empresas_del_usuario(request.user).order_by("nombre", "pk"))
     sin_empresa = sucursales_del_usuario(request.user).filter(empresa__isnull=True).exists()
     administra_empresa = empresa is not None and empresas_administrables(request.user).filter(pk=empresa.pk).exists()
 
     menu = []
+    if capacitacion_autorizada:
+        menu.append({
+            "titulo": "Capacitación",
+            "icono": "📚",
+            "url": reverse("capacitacion"),
+        })
 
     # ============================
     # Dashboard
@@ -287,6 +295,7 @@ def sidebar_menu(request):
 
     return {
         "sidebar_menu": menu,
+        "capacitacion_autorizada": capacitacion_autorizada,
         "empresa_activa": empresa,
         "empresas_disponibles": empresas,
         "puede_operar_sin_empresa": sin_empresa,

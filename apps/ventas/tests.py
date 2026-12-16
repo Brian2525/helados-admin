@@ -110,19 +110,19 @@ class ExistenciasCatalogoPOSTests(TestCase):
         self.activar(self.centro)
         respuesta = self.client.get(self.url)
         self.assertEqual([item["nombre"] for item in respuesta.context["por_preparar"]], ["Toppings · Nuez"])
-        self.assertContains(respuesta, "Preparar Toppings · Nuez · quedan 0 pzas")
+        self.assertContains(respuesta, "Favor de preparar Toppings · Nuez · quedan 0 pzas · el mínimo es 2 pzas")
         self.assertContains(respuesta, 'id="modal-preparar"', count=1)
 
         self.activar(self.norte)
         respuesta = self.client.get(self.url)
         self.assertEqual([item["nombre"] for item in respuesta.context["por_preparar"]], ["Toppings · Oreo"])
-        self.assertNotContains(respuesta, "Preparar Toppings · Nuez")
+        self.assertNotContains(respuesta, "Favor de preparar Toppings · Nuez")
 
     def test_aviso_desaparece_al_alcanzar_minimo_y_sin_configuracion(self):
         self.activar(self.norte)
         self.assertNotContains(self.client.get(self.url), 'id="modal-preparar"')
         VarianteProducto.objects.filter(pk=self.oreo.pk).update(stock_minimo_preparacion=5)
-        self.assertContains(self.client.get(self.url), "Preparar Toppings · Oreo · quedan 3 pzas")
+        self.assertContains(self.client.get(self.url), "Favor de preparar Toppings · Oreo · quedan 3 pzas · el mínimo es 5 pzas")
         InventarioInicialDetalle.objects.filter(
             inventario__sucursal=self.norte, variante=self.oreo,
         ).update(cantidad=5)

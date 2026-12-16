@@ -1,6 +1,9 @@
 from django.shortcuts import render
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect
+from django.http import FileResponse, Http404
+from django.core.exceptions import PermissionDenied
+from .capacitacion import guias_disponibles, perfiles_capacitacion
 
 
 @login_required
@@ -39,4 +42,28 @@ def inicio(request):
         )
 
     return redirect("sucursales:empresas")
+
+
+@login_required
+def capacitacion(request, slug=None):
+    if not perfiles_capacitacion(request.user):
+        raise PermissionDenied
+    guias = guias_disponibles(request.user)
+    if slug is not None:
+        guia = guias.get(slug)
+        if guia is None:
+            raise Http404
+        archivo = guia.get("archivo")
+        contenido = archivo.open("rb") if archivo else guia["ruta"].open("rb")
+        respuesta = FileResponse(contenido, content_type="application/pdf")
+        respuesta["Content-Disposition"] = "inline"
+        respuesta["X-Content-Type-Options"] = "nosniff"
+        respuesta["X-Frame-Options"] = "SAMEORIGIN"
+        return respuesta
+    return render(request, "core/capacitacion.html", {
+        "guias": guias.values(),
+        "perfil_ventas": request.user.is_superuser or getattr(
+            getattr(request.user, "perfil", None), "ventas", False
+        ),
+    })
 # Create your views here.

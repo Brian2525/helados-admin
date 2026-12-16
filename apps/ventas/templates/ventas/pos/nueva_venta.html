@@ -160,7 +160,7 @@
         </div>
         <ul class="space-y-2 p-4">
             {% for item in por_preparar %}
-            <li>Preparar {{ item.nombre }} · quedan {{ item.existencia }}</li>
+            <li>Favor de preparar {{ item.nombre }} · quedan {{ item.existencia }} · el mínimo es {{ item.stock_minimo_preparacion }}</li>
             {% endfor %}
         </ul>
         <button type="button" onclick="document.getElementById('modal-preparar').remove()"

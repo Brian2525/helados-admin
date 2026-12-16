@@ -1,0 +1,38 @@
+{% extends "core/base_pos.html" %}
+{% block title %}Capacitación{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-3xl pb-16">
+    <h1 class="text-2xl font-bold text-slate-900">Capacitación</h1>
+    <p class="mt-2 text-slate-600">Guías disponibles para tus funciones.</p>
+
+    {% if guias %}
+    <div class="mt-6 space-y-4">
+        {% for guia in guias %}
+        <details class="rounded-xl border border-slate-200 bg-white shadow-sm">
+            <summary class="flex min-h-16 cursor-pointer items-center p-4 font-semibold text-sky-800 hover:bg-sky-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-800">
+                {{ guia.titulo }}
+            </summary>
+            <iframe title="{{ guia.titulo }}" src="{% url 'capacitacion_guia' guia.slug %}#toolbar=0"
+                    loading="lazy" class="h-[70vh] min-h-96 w-full border-t border-slate-200"></iframe>
+        </details>
+        {% endfor %}
+    </div>
+    {% else %}
+    <p class="mt-6 rounded-xl border border-slate-200 bg-white p-5 text-slate-700">Todavía no hay guías para tu perfil.</p>
+    {% endif %}
+
+    {% if request.user.is_superuser %}
+    <section class="mt-8 rounded-xl border border-slate-200 bg-white p-5">
+        <h2 class="text-lg font-semibold text-slate-900">Actualizar materiales</h2>
+        <p class="mt-2 text-slate-600">Sustituye los PDF de software, lavado de máquinas y operación del lugar desde Django Admin. Cada tema admite un archivo vigente.</p>
+        <a href="{% url 'admin:core_guiacapacitacion_changelist' %}"
+           class="mt-4 inline-flex min-h-12 items-center rounded-xl bg-slate-800 px-5 font-semibold text-white hover:bg-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-800">Administrar guías</a>
+    </section>
+    {% endif %}
+
+    <a href="{% url 'inicio' %}"
+       class="mt-8 inline-flex min-h-12 items-center rounded-xl bg-sky-700 px-5 font-semibold text-white hover:bg-sky-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-800">
+        {% if perfil_ventas %}Regresar al POS{% else %}Regresar al inicio{% endif %}
+    </a>
+</div>
+{% endblock %}

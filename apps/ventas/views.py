@@ -974,6 +974,9 @@ class POSNuevaVentaView(
                 por_preparar.append({
                     "nombre": f"{variante.producto.nombre} · {variante.nombre}",
                     "existencia": formatear_existencia(cantidad, variante.unidad_medida),
+                    "stock_minimo_preparacion": formatear_existencia(
+                        variante.stock_minimo_preparacion, variante.unidad_medida,
+                    ),
                 })
         if por_preparar:
             ahora = timezone.localtime()
