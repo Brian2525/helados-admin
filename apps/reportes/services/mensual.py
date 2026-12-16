@@ -9,14 +9,16 @@ from apps.reportes.services.collectors.sucursales import obtener_resumen_sucursa
 from apps.reportes.services.collectors.ventas import obtener_metricas_ventas
 from apps.reportes.services.collectors.cuentas_por_pagar import (
     obtener_metricas_cuentas_por_pagar)
+from apps.reportes.services.collectors.inventario import obtener_costo_consumo_inventario
+from apps.reportes.services.rentabilidad import calcular_rentabilidad_operativa
 from apps.reportes.services.periodos import (
-    obtener_periodo_anterior,
-    obtener_rango_mensual,
+    obtener_rango_fijo,
+    obtener_rango_fijo_anterior,
 )
 from apps.reportes.services.permisos import resolver_alcance_reporte
 
 
-DEFAULT_SCHEMA_VERSION = 3
+DEFAULT_SCHEMA_VERSION = 5
 
 
 def obtener_datos_reporte_mensual(
@@ -24,6 +26,7 @@ def obtener_datos_reporte_mensual(
     usuario,
     anio: int,
     mes: int,
+    tipo_periodo: str = "mensual",
     sucursal_id: int | None = None,
     propietario_id: int | None = None,
     schema_version: int = DEFAULT_SCHEMA_VERSION,
@@ -32,8 +35,8 @@ def obtener_datos_reporte_mensual(
     Calcula y construye el snapshot del reporte mensual,
     pero no lo guarda en la base de datos.
     """
-    rango_actual = obtener_rango_mensual(anio, mes)
-    rango_anterior = obtener_periodo_anterior(anio, mes)
+    rango_actual = obtener_rango_fijo(anio, mes, tipo_periodo)
+    rango_anterior = obtener_rango_fijo_anterior(anio, mes, tipo_periodo)
 
     alcance = resolver_alcance_reporte(
         usuario=usuario,
@@ -73,6 +76,24 @@ def obtener_datos_reporte_mensual(
     fin_anterior=rango_anterior.fin,
 )
 
+    inventario = obtener_costo_consumo_inventario(
+        sucursales_qs=alcance.sucursales_qs,
+        inicio=rango_actual.inicio,
+        fin=rango_actual.fin,
+    )
+
+    rentabilidad = calcular_rentabilidad_operativa(
+        sucursales_qs=alcance.sucursales_qs,
+        inicio=rango_actual.inicio,
+        fin=rango_actual.fin,
+        ventas=ventas,
+        inventario=inventario,
+        nomina=nomina,
+    )
+    if rango_actual.fin >= timezone.localdate():
+        rentabilidad["parcial"] = True
+        rentabilidad["evidencias"].append("periodo_en_curso")
+
     sucursales_resumen = obtener_resumen_sucursales(
     sucursales_qs=alcance.sucursales_qs,
     ventas=ventas,
@@ -89,12 +110,15 @@ def obtener_datos_reporte_mensual(
         sucursales_qs=alcance.sucursales_qs,
         rango_actual=rango_actual,
         rango_anterior=rango_anterior,
+        tipo_periodo=tipo_periodo,
         generado_por=usuario,
         generado_en=generado_en,
         ventas=ventas,
         gastos=gastos,
         nomina=nomina,
         cuentas_por_pagar=cuentas_por_pagar,
+        inventario=inventario,
+        rentabilidad=rentabilidad,
         sucursales_resumen=sucursales_resumen,
         schema_version=schema_version,
 )
@@ -104,6 +128,7 @@ def obtener_datos_reporte_mensual(
         "sucursal": alcance.sucursal,
         "anio": anio,
         "mes": mes,
+        "tipo_periodo": tipo_periodo,
         "schema_version": schema_version,
         "generado_por": usuario,
         "generado_en": generado_en,
@@ -117,6 +142,7 @@ def _guardar_reporte_mensual(
     sucursal,
     anio: int,
     mes: int,
+    tipo_periodo: str,
     datos: dict,
     schema_version: int,
     generado_por,
@@ -129,6 +155,7 @@ def _guardar_reporte_mensual(
         "propietario": propietario,
         "anio": anio,
         "mes": mes,
+        "tipo_periodo": tipo_periodo,
         "sucursal": sucursal,
     }
 
@@ -140,6 +167,7 @@ def _guardar_reporte_mensual(
             sucursal=sucursal,
             anio=anio,
             mes=mes,
+            tipo_periodo=tipo_periodo,
         )
 
     reporte.datos = datos
@@ -159,6 +187,7 @@ def generar_reporte_mensual(
     usuario,
     anio: int,
     mes: int,
+    tipo_periodo: str = "mensual",
     sucursal_id: int | None = None,
     propietario_id: int | None = None,
     schema_version: int = DEFAULT_SCHEMA_VERSION,
@@ -170,6 +199,7 @@ def generar_reporte_mensual(
         usuario=usuario,
         anio=anio,
         mes=mes,
+        tipo_periodo=tipo_periodo,
         sucursal_id=sucursal_id,
         propietario_id=propietario_id,
         schema_version=schema_version,
@@ -180,6 +210,7 @@ def generar_reporte_mensual(
         sucursal=payload["sucursal"],
         anio=payload["anio"],
         mes=payload["mes"],
+        tipo_periodo=payload["tipo_periodo"],
         datos=payload["datos"],
         schema_version=payload["schema_version"],
         generado_por=payload["generado_por"],

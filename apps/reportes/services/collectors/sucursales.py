@@ -24,6 +24,7 @@ def obtener_resumen_sucursales(
                 "total": ZERO,
                 "efectivo": ZERO,
                 "tarjeta": ZERO,
+                "otro": ZERO,
                 "registros_diarios": 0,
                 "fechas_unicas_registradas": 0,
             },
@@ -63,6 +64,7 @@ def obtener_resumen_sucursales(
             "total": item.get("total", ZERO),
             "efectivo": item.get("efectivo", ZERO),
             "tarjeta": item.get("tarjeta", ZERO),
+            "otro": item.get("otro", ZERO),
             "registros_diarios": item.get("registros_diarios", 0),
             "fechas_unicas_registradas": item.get("fechas_unicas_registradas", 0),
         }

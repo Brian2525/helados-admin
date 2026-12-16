@@ -54,3 +54,29 @@ def obtener_periodo_anterior(anio: int, mes: int) -> RangoPeriodo:
         mes_anterior = mes - 1
 
     return obtener_rango_mensual(anio_anterior, mes_anterior)
+
+
+MESES_POR_PERIODO = {"mensual": 1, "bimestral": 2, "trimestral": 3, "anual": 12}
+
+
+def obtener_rango_fijo(anio: int, mes: int, tipo: str) -> RangoPeriodo:
+    validar_periodo(anio, mes)
+    meses = MESES_POR_PERIODO.get(tipo)
+    if meses is None:
+        raise ValidationError({"tipo_periodo": "Selecciona un periodo válido."})
+    if (mes - 1) % meses or mes + meses - 1 > 12:
+        raise ValidationError({"mes": "Selecciona el primer mes de un periodo fijo."})
+    mes_final = mes + meses - 1
+    return RangoPeriodo(
+        anio=anio, mes=mes, inicio=date(anio, mes, 1),
+        fin=date(anio, mes_final, calendar.monthrange(anio, mes_final)[1]),
+    )
+
+
+def obtener_rango_fijo_anterior(anio: int, mes: int, tipo: str) -> RangoPeriodo:
+    meses = MESES_POR_PERIODO.get(tipo)
+    if meses is None:
+        raise ValidationError({"tipo_periodo": "Selecciona un periodo válido."})
+    mes_anterior = mes - meses
+    return obtener_rango_fijo(anio - 1 if mes_anterior < 1 else anio,
+                              mes_anterior + 12 if mes_anterior < 1 else mes_anterior, tipo)

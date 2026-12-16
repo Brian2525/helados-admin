@@ -421,6 +421,16 @@ class VarianteProducto(models.Model):
         help_text="Avisar en el POS cuando la existencia de una sucursal sea menor. Dejar vacío para no avisar.",
     )
 
+    costo_unitario_referencia = models.DecimalField(
+        "Costo unitario de referencia",
+        max_digits=18,
+        decimal_places=8,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        help_text="Costo por la unidad de inventario de esta variante (caja, litro, pieza, etc.).",
+    )
+
     @property
     def imagen_pos_url(self):
         if self.imagen:
@@ -447,6 +457,26 @@ class VarianteProducto(models.Model):
 
 
 
+
+
+class CostoReferenciaHistorico(models.Model):
+    variante = models.ForeignKey(
+        VarianteProducto, on_delete=models.PROTECT, related_name="historial_costos_referencia",
+    )
+    vigente_desde = models.DateField(help_text="Primer día del mes desde el que aplica el costo.")
+    costo_unitario = models.DecimalField(
+        max_digits=18, decimal_places=8, null=True, blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+    )
+
+    class Meta:
+        ordering = ["-vigente_desde"]
+        constraints = [models.UniqueConstraint(
+            fields=["variante", "vigente_desde"], name="uniq_costo_referencia_variante_mes",
+        )]
+
+    def __str__(self):
+        return f"{self.variante} desde {self.vigente_desde}"
 
 
 class InventarioDiario(models.Model):

@@ -1,6 +1,9 @@
 from django.contrib import admin
-from django.utils.html import format_html
-from .models import Producto, VarianteProducto, InventarioDiario, Receta, RecetaDetalle, MovimientoInventario, InventarioInicialDetalle, CategoriaProducto, GrupoModificador, Modificador, VarianteModificador
+from datetime import date
+from django.utils import timezone
+from django.utils.html import format_html, format_html_join
+from .models import Producto, VarianteProducto, InventarioDiario, Receta, RecetaDetalle, MovimientoInventario, InventarioInicialDetalle, CategoriaProducto, GrupoModificador, Modificador, VarianteModificador, CostoReferenciaHistorico
+from .services_costos import costos_recetas_estimados
 
 
 @admin.register(CategoriaProducto)
@@ -68,14 +71,73 @@ class VarianteModificadorInline(admin.TabularInline):
 
 
 
+class CostoReferenciaHistoricoInline(admin.TabularInline):
+    model = CostoReferenciaHistorico
+    extra = 0
+    can_delete = False
+    readonly_fields = ("vigente_desde", "costo_unitario")
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
 class VarianteProductoAdmin(admin.ModelAdmin):
-    list_display = ("nombre", "producto", "stock_minimo_preparacion", "activo")
+    list_display = ("nombre", "producto", "stock_minimo_preparacion", "costo_unitario_referencia", "costo_estimado_receta", "activo")
     list_filter = ("activo", "producto")
     search_fields = ("nombre","producto__nombre")
+    readonly_fields = ("costo_estimado_receta", "desglose_costo_receta")
 
     inlines = [
         VarianteModificadorInline,
+        CostoReferenciaHistoricoInline,
     ]
+
+    @admin.display(description="Costo estimado por receta")
+    def costo_estimado_receta(self, obj):
+        if not obj.pk:
+            return "—"
+        dato = costos_recetas_estimados([obj], timezone.localdate()).get(obj.pk)
+        if dato is None:
+            return "Sin receta activa"
+        sufijo = " (parcial)" if dato["parcial"] else ""
+        return f"${dato['costo_unitario_estimado']}{sufijo}"
+
+    @admin.display(description="Desglose del costo estimado")
+    def desglose_costo_receta(self, obj):
+        if not obj.pk:
+            return "—"
+        dato = costos_recetas_estimados([obj], timezone.localdate()).get(obj.pk)
+        if dato is None:
+            return "Sin receta activa"
+        filas = (
+            (
+                detalle["insumo"], detalle["cantidad"], detalle["unidad"],
+                f"${detalle['costo_unitario']}" if detalle["costo_unitario"] else "sin costo",
+                f"${detalle['importe']}" if detalle["importe"] else "pendiente",
+            ) for detalle in dato["detalle"]
+        )
+        return format_html(
+            "<ul>{}</ul>",
+            format_html_join("", "<li>{}: {} {} × {} = {}</li>", filas),
+        )
+
+    def save_model(self, request, obj, form, change):
+        anterior = None
+        if change:
+            anterior = VarianteProducto.objects.get(pk=obj.pk).costo_unitario_referencia
+        super().save_model(request, obj, form, change)
+        actual = obj.costo_unitario_referencia
+        if not change and actual is None:
+            return
+        if change and anterior == actual:
+            return
+        historial = obj.historial_costos_referencia
+        if change and not historial.exists() and anterior is not None:
+            historial.create(vigente_desde=date(2000, 1, 1), costo_unitario=anterior)
+        inicio_mes = timezone.localdate().replace(day=1)
+        historial.update_or_create(
+            vigente_desde=inicio_mes, defaults={"costo_unitario": actual},
+        )
 
 class InventarioDiarioAdmin(admin.ModelAdmin):
     list_display = ("sucursal", "variante", "fecha", "cantidad")

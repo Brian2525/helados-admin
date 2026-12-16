@@ -1,11 +1,58 @@
 {% extends "core/base_dashboard.html" %}
 
 {% block content %}
-  <h1>Generar reporte mensual</h1>
+<main class="mx-auto max-w-2xl px-4 py-6">
+  <a href="{% url 'reportes:reporte_mensual_list' %}" class="text-blue-700 underline">← Reportes mensuales</a>
+  <h1 class="mt-4 text-2xl font-bold">Generar reporte</h1>
+  <p class="mt-2 text-gray-700">Elige un periodo fijo del calendario y una sucursal. Si dejas «Todas mis sucursales», el reporte reúne únicamente las sucursales que te pertenecen.</p>
+  <p class="mt-2 text-sm text-gray-600">El reporte muestra ventas, costo del consumo, gastos pagados y resultado operativo estimado. Si ya generaste este periodo, se actualizará al volver a generarlo.</p>
 
-  <form method="post">
+  <form method="post" class="mt-6 space-y-5 rounded-xl border bg-white p-5">
     {% csrf_token %}
-    {{ form.as_p }}
-    <button type="submit">Generar / Regenerar reporte</button>
+    {% if form.non_field_errors %}<div class="rounded bg-red-50 p-3 text-red-800">{{ form.non_field_errors }}</div>{% endif %}
+    {% for field in form %}
+      <div>
+        <label for="{{ field.id_for_label }}" class="mb-1 block font-medium">{% if field.name == "mes" %}Periodo{% else %}{{ field.label }}{% endif %}</label>
+        {{ field }}
+        {% if field.errors %}<div class="mt-1 text-sm text-red-700">{{ field.errors }}</div>{% endif %}
+      </div>
+    {% endfor %}
+    <p id="rango-periodo" class="rounded-lg bg-blue-50 p-3 text-sm text-blue-900" aria-live="polite"></p>
+    <button type="submit" class="min-h-11 rounded-lg bg-blue-700 px-5 py-3 font-semibold text-white hover:bg-blue-800 focus:outline-none focus:ring-4 focus:ring-blue-300">Generar reporte</button>
   </form>
+</main>
+<script>
+  (() => {
+    const tipo = document.getElementById('id_tipo_periodo');
+    const anio = document.getElementById('id_anio');
+    const mes = document.getElementById('id_mes');
+    const resumen = document.getElementById('rango-periodo');
+    const nombres = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+    const duraciones = {mensual: 1, bimestral: 2, trimestral: 3, anual: 12};
+    function actualizar() {
+      const duracion = duraciones[tipo.value] || 1;
+      const anterior = Number(mes.value) || 1;
+      const primero = Math.floor((anterior - 1) / duracion) * duracion + 1;
+      mes.replaceChildren();
+      for (let inicio = 1; inicio <= 12; inicio += duracion) {
+        const fin = inicio + duracion - 1;
+        const texto = duracion === 1 ? nombres[inicio - 1] : `${nombres[inicio - 1]}–${nombres[fin - 1]}`;
+        mes.add(new Option(texto, String(inicio), false, inicio === primero));
+      }
+      mostrarRango();
+    }
+    function mostrarRango() {
+      const inicio = Number(mes.value);
+      const duracion = duraciones[tipo.value] || 1;
+      if (!inicio || !anio.value) return;
+      const fin = inicio + duracion - 1;
+      const ultimo = new Date(Number(anio.value), fin, 0).getDate();
+      resumen.textContent = `Incluye del 1 de ${nombres[inicio - 1].toLowerCase()} al ${ultimo} de ${nombres[fin - 1].toLowerCase()} de ${anio.value}.`;
+    }
+    tipo.addEventListener('change', actualizar);
+    anio.addEventListener('change', mostrarRango);
+    mes.addEventListener('change', mostrarRango);
+    actualizar();
+  })();
+</script>
 {% endblock %}

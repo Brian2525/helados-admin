@@ -1,0 +1,48 @@
+{% extends "core/base_dashboard.html" %}
+
+{% block content %}
+<main class="mx-auto max-w-4xl px-4 py-6">
+  <a class="text-blue-700 underline" href="{% url 'reportes:reporte_mensual_list' %}">← Reportes</a>
+  <h1 class="mt-4 text-2xl font-bold">Rentabilidad operativa estimada</h1>
+  <p class="mt-1 text-gray-600">{{ reporte.etiqueta_periodo }} · {% if reporte.sucursal %}{{ reporte.sucursal.nombre }}{% else %}Consolidado{% endif %}</p>
+  <p class="text-sm text-gray-600">Del {{ reporte.datos.periodo.inicio }} al {{ reporte.datos.periodo.fin }}</p>
+
+  {% with datos=reporte.datos.rentabilidad %}
+  {% if datos %}
+  {% if datos.parcial %}
+    <div class="mt-4 rounded-lg border border-amber-400 bg-amber-50 p-4 text-amber-900" role="status">
+      <p class="font-semibold">Este resultado necesita revisión</p>
+      <ul class="mt-2 list-disc space-y-1 pl-5 text-sm">
+        {% for evidencia in datos.evidencias %}
+          {% if evidencia == "costos_sin_capturar" %}
+            <li>Hay insumos consumidos sin precio de compra registrado. Su costo no está incluido; completa el costo unitario en Inventario.</li>
+          {% elif evidencia == "ventas_sin_conciliar" %}
+            <li>Hay diferencias entre ventas, cortes o cierres. Revisa las incidencias de ventas en el desglose antes de usar esta cifra.</li>
+          {% elif evidencia == "nomina_pendiente" %}
+            <li>Hay nóminas vencidas sin pago registrado. Solo los pagos registrados se incluyen como gasto.</li>
+          {% elif evidencia == "sin_gastos_registrados" %}
+            <li>Se registraron ventas, pero no gastos pagados en este periodo. Confirma si falta registrar alguno.</li>
+          {% elif evidencia == "periodo_en_curso" %}
+            <li>Este periodo aún no termina. Las cifras incluyen solo los registros disponibles hasta hoy.</li>
+          {% else %}
+            <li>Hay información del periodo pendiente de revisar. Consulta el desglose.</li>
+          {% endif %}
+        {% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+  <dl class="mt-6 grid gap-3 sm:grid-cols-2">
+    <div class="rounded-lg border p-4"><dt>Ventas netas</dt><dd class="text-xl font-semibold">${{ datos.ventas_netas }}</dd></div>
+    <div class="rounded-lg border p-4"><dt>Costo del consumo estimado</dt><dd class="text-xl font-semibold">${{ datos.costo_consumo_estimado }}</dd></div>
+    <div class="rounded-lg border p-4"><dt>Margen bruto estimado</dt><dd class="text-xl font-semibold">${{ datos.margen_bruto_estimado }}</dd></div>
+    <div class="rounded-lg border p-4"><dt>Gastos operativos pagados</dt><dd class="text-xl font-semibold">${{ datos.gastos_operativos_pagados }}</dd></div>
+    <div class="rounded-lg border border-blue-300 bg-blue-50 p-4 sm:col-span-2"><dt>Resultado operativo estimado</dt><dd class="text-2xl font-bold">${{ datos.resultado_operativo_estimado }}</dd></div>
+  </dl>
+  <p class="mt-4 text-sm text-gray-600">Incluye gastos registrados, caja chica, servicios y cuentas pagadas. La nómina pagada sin gasto asociado se suma una sola vez. El costo del consumo usa referencias de inventario.</p>
+  {% else %}
+    <p class="mt-6 rounded-lg border p-4">Este reporte se generó antes de incorporar la rentabilidad. Regénéralo para verla.</p>
+  {% endif %}
+  {% endwith %}
+  <a class="mt-6 inline-block text-blue-700 underline" href="{% url 'reportes:reporte_mensual_json' pk=reporte.pk %}">Ver desglose JSON</a>
+</main>
+{% endblock %}

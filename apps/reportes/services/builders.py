@@ -14,8 +14,9 @@ def _construir_alcance(*, sucursal, sucursales_qs) -> dict:
     }
 
 
-def _construir_periodo(*, rango_actual, rango_anterior) -> dict:
+def _construir_periodo(*, rango_actual, rango_anterior, tipo_periodo="mensual") -> dict:
     return {
+        "tipo": tipo_periodo,
         "anio": rango_actual.anio,
         "mes": rango_actual.mes,
         "inicio": rango_actual.inicio,
@@ -31,13 +32,6 @@ def _construir_periodo(*, rango_actual, rango_anterior) -> dict:
 
 def _construir_advertencias(*, ventas, gastos, nomina, cuentas_por_pagar) -> list[dict]:
     advertencias = [
-        {
-            "codigo": "ventas_sin_detalle_transaccional",
-            "detalle": (
-                "Las ventas provienen de VentaDiaria y no incluyen tickets "
-                "individuales ni detalle por producto."
-            ),
-        },
         {
             "codigo": "gastos_nomina_pueden_solaparse",
             "detalle": (
@@ -72,7 +66,19 @@ def _construir_advertencias(*, ventas, gastos, nomina, cuentas_por_pagar) -> lis
         },
     ]
 
-    if ventas.get("actual", {}).get("registros_diarios", 0) == 0:
+    if ventas.get("fuentes", {}).get("consolidado_historico", 0) or ventas.get("fuentes", {}).get("consolidado_sin_tickets", 0):
+        advertencias.append({
+            "codigo": "ventas_con_consolidado_sin_detalle",
+            "detalle": "Algunos días usan VentaDiaria porque no hay detalle transaccional confiable.",
+        })
+
+    if ventas.get("actual", {}).get("parcial"):
+        advertencias.append({
+            "codigo": "ventas_conciliacion_pendiente",
+            "detalle": "Revisa las incidencias de tickets, cortes y cierres del periodo.",
+        })
+
+    if ventas.get("actual", {}).get("dias_con_ventas", ventas.get("actual", {}).get("registros_diarios", 0)) == 0:
         advertencias.append(
             {
                 "codigo": "ventas_sin_registros_en_periodo",
@@ -121,6 +127,7 @@ def construir_snapshot_reporte_mensual(
     sucursales_qs,
     rango_actual,
     rango_anterior,
+    tipo_periodo="mensual",
     generado_por,
     generado_en,
     ventas,
@@ -128,11 +135,28 @@ def construir_snapshot_reporte_mensual(
     nomina,
     cuentas_por_pagar,
     sucursales_resumen,
-    schema_version=3,
+    inventario=None,
+    rentabilidad=None,
+    schema_version=5,
 ) -> dict:
+    inventario = inventario or {
+        "costo_consumo_estimado": "0.00", "estimado": True,
+        "parcial": False, "detalle": [], "productos_receta": [],
+    }
+    advertencias = _construir_advertencias(
+        ventas=ventas,
+        gastos=gastos,
+        nomina=nomina,
+        cuentas_por_pagar=cuentas_por_pagar,
+    )
+    if inventario["parcial"]:
+        advertencias.append({
+            "codigo": "costo_consumo_inventario_parcial",
+            "detalle": "Hay cantidades consumidas sin costo unitario de referencia.",
+        })
     snapshot = {
         "schema_version": schema_version,
-        "tipo": "reporte_mensual",
+        "tipo": "reporte_mensual" if tipo_periodo == "mensual" else "reporte_periodico",
         "propietario": {
             "id": propietario.id,
             "username": propietario.username,
@@ -144,6 +168,7 @@ def construir_snapshot_reporte_mensual(
         "periodo": _construir_periodo(
             rango_actual=rango_actual,
             rango_anterior=rango_anterior,
+            tipo_periodo=tipo_periodo,
         ),
         "generado": {
             "en": generado_en,
@@ -156,29 +181,28 @@ def construir_snapshot_reporte_mensual(
             "nomina",
             "cuentas_por_pagar",
             "sucursales",
+            "costo_consumo_inventario",
+            "rentabilidad_operativa_estimada",
         ],
-        "modulos_pendientes": [
-            "inventario",
-        ],
+        "modulos_pendientes": [],
         "fuentes": {
-            "ventas": "VentaDiaria",
+            "ventas": "Venta confirmada; VentaDiaria como respaldo histórico o sin tickets",
             "gastos": "Gasto",
             "nomina_pagada": "PagoNomina",
             "nomina_pendiente": "Nomina",
             "cuentas_por_pagar": "CuentaPorPagar",
             "pagos_cuentas_por_pagar": "PagoCuentaPorPagar",
+            "costo_consumo_inventario": "VentaDetalle y MovimientoInventario.produccion_salida",
+            "rentabilidad_operativa_estimada": "Gasto registrado y PagoNomina sin Gasto asociado; por fecha de pago o registro",
         },
         "ventas": ventas,
         "gastos": gastos,
         "nomina": nomina,
         "cuentas_por_pagar": cuentas_por_pagar,
+        "inventario": inventario,
+        "rentabilidad": rentabilidad,
         "sucursales": sucursales_resumen,
-        "advertencias": _construir_advertencias(
-            ventas=ventas,
-            gastos=gastos,
-            nomina=nomina,
-            cuentas_por_pagar=cuentas_por_pagar,
-        ),
+        "advertencias": advertencias,
     }
 
     return serialize_value(snapshot)

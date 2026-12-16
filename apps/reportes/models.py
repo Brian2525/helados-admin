@@ -9,6 +9,15 @@ from apps.sucursales.models import Sucursal
 
 
 class ReporteMensual(models.Model):
+    class TipoPeriodo(models.TextChoices):
+        MENSUAL = "mensual", "Mensual"
+        BIMESTRAL = "bimestral", "Bimestral"
+        TRIMESTRAL = "trimestral", "Trimestral"
+        ANUAL = "anual", "Anual"
+
+    tipo_periodo = models.CharField(
+        max_length=12, choices=TipoPeriodo.choices, default=TipoPeriodo.MENSUAL,
+    )
     propietario = models.ForeignKey(
         User,
         on_delete=models.PROTECT,
@@ -77,12 +86,12 @@ class ReporteMensual(models.Model):
                 name="reporte_mensual_anio_valido"
             ),
             models.UniqueConstraint(
-                fields=["propietario", "sucursal", "anio", "mes"],
+                fields=["propietario", "sucursal", "anio", "mes", "tipo_periodo"],
                 condition=Q(sucursal__isnull=False),
                 name="uniq_reporte_mensual_propietario_sucursal_periodo"
             ),
             models.UniqueConstraint(
-                fields=["propietario", "anio", "mes"],
+                fields=["propietario", "anio", "mes", "tipo_periodo"],
                 condition=Q(sucursal__isnull=True),
                 name="uniq_reporte_mensual_propietario_consolidado_periodo"
             ),
@@ -102,10 +111,23 @@ class ReporteMensual(models.Model):
                     )
                 }
             )
+        duracion = {"mensual": 1, "bimestral": 2, "trimestral": 3, "anual": 12}.get(self.tipo_periodo)
+        if duracion and self.mes and (self.mes - 1) % duracion:
+            raise ValidationError({"mes": "El mes no inicia un periodo fijo de este tipo."})
 
     @property
     def es_consolidado(self):
         return self.sucursal_id is None
+
+    @property
+    def etiqueta_periodo(self):
+        if self.tipo_periodo == self.TipoPeriodo.ANUAL:
+            return f"Anual {self.anio}"
+        if self.tipo_periodo == self.TipoPeriodo.BIMESTRAL:
+            return f"Bimestre {(self.mes + 1) // 2} de {self.anio}"
+        if self.tipo_periodo == self.TipoPeriodo.TRIMESTRAL:
+            return f"Trimestre {(self.mes + 2) // 3} de {self.anio}"
+        return f"{self.mes:02d}/{self.anio}"
 
     def __str__(self):
         alcance = (
@@ -113,4 +135,4 @@ class ReporteMensual(models.Model):
             if self.es_consolidado
             else self.sucursal.nombre
         )
-        return f"{alcance} - {self.mes:02d}/{self.anio}"
+        return f"{alcance} - {self.etiqueta_periodo}"

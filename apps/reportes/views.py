@@ -22,6 +22,7 @@ from apps.reportes.models import ReporteMensual
 from apps.promociones.models import Promocion
 from apps.sucursales.models import Sucursal 
 from apps.reportes.services.mensual import generar_reporte_mensual
+from apps.reportes.services.permisos import get_sucursales_usuario as get_sucursales_reporte
 from apps.reportes.services.promociones import reporte_promociones 
 
 
@@ -44,7 +45,7 @@ class ReporteMensualAccessMixin:
         )
 
         if self.request.user.is_superuser:
-            return qs
+            return qs.filter(propietario=self.request.user)
 
         return qs.filter(
             Q(propietario=self.request.user) |
@@ -81,22 +82,18 @@ class ReporteMensualGenerarView(
     def get_form_kwargs(self):
         kwargs = super().get_form_kwargs()
         kwargs["usuario"] = self.request.user
-        kwargs["sucursales_qs"] = self.get_sucursales_usuario()
+        kwargs["sucursales_qs"] = get_sucursales_reporte(self.request.user)
         return kwargs
 
     def form_valid(self, form):
         sucursal = form.cleaned_data.get("sucursal")
 
-        propietario = None
-        if "propietario" in form.cleaned_data:
-            propietario = form.cleaned_data.get("propietario")
-
         reporte = generar_reporte_mensual(
             usuario=self.request.user,
             anio=form.cleaned_data["anio"],
             mes=form.cleaned_data["mes"],
+            tipo_periodo=form.cleaned_data["tipo_periodo"],
             sucursal_id=sucursal.id if sucursal else None,
-            propietario_id=propietario.id if propietario else None,
         )
 
         messages.success(
@@ -104,7 +101,7 @@ class ReporteMensualGenerarView(
             "El reporte mensual fue generado/regenerado correctamente.",
         )
 
-        return redirect("reportes:reporte_mensual_json", pk=reporte.pk)
+        return redirect("reportes:reporte_mensual_detalle", pk=reporte.pk)
 
 
 class ReporteMensualRegenerarView(
@@ -118,16 +115,12 @@ class ReporteMensualRegenerarView(
     def post(self, request, *args, **kwargs):
         reporte = get_object_or_404(self.get_queryset(), pk=kwargs["pk"])
 
-        propietario_id = None
-        if request.user.is_superuser and reporte.sucursal_id is None:
-            propietario_id = reporte.propietario_id
-
         reporte_actualizado = generar_reporte_mensual(
             usuario=request.user,
             anio=reporte.anio,
             mes=reporte.mes,
+            tipo_periodo=reporte.tipo_periodo,
             sucursal_id=reporte.sucursal_id,
-            propietario_id=propietario_id,
         )
 
         messages.success(
@@ -136,7 +129,7 @@ class ReporteMensualRegenerarView(
         )
 
         return redirect(
-            "reportes:reporte_mensual_json",
+            "reportes:reporte_mensual_detalle",
             pk=reporte_actualizado.pk,
         )
 
@@ -165,6 +158,18 @@ class ReporteMensualJSONView(
         )
 
 
+class ReporteMensualDetalleView(
+    LoginRequiredMixin, ModulePermissionMixin, ReporteMensualAccessMixin, TemplateView,
+):
+    template_name = "reportes/reporte_mensual_detalle.html"
+    module_permission = "administracion"
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["reporte"] = get_object_or_404(self.get_queryset(), pk=kwargs["pk"])
+        return context
+
+
 class ReporteMensualListView(LoginRequiredMixin,ModulePermissionMixin,ReporteMensualAccessMixin,SucursalPermissionMixin,ListView,):
     model = ReporteMensual
     template_name = "reportes/reporte_mensual_list.html"
@@ -177,7 +182,7 @@ class ReporteMensualListView(LoginRequiredMixin,ModulePermissionMixin,ReporteMen
             self._filter_form = ReporteMensualFiltroForm(
                 data=self.request.GET or None,
                 usuario=self.request.user,
-                sucursales_qs=self.get_sucursales_usuario(),
+                sucursales_qs=get_sucursales_reporte(self.request.user),
             )
         return self._filter_form
 
@@ -195,7 +200,6 @@ class ReporteMensualListView(LoginRequiredMixin,ModulePermissionMixin,ReporteMen
             mes = form.cleaned_data.get("mes")
             sucursal = form.cleaned_data.get("sucursal")
             consolidado = form.cleaned_data.get("consolidado")
-            propietario = form.cleaned_data.get("propietario")
 
             if anio:
                 qs = qs.filter(anio=anio)
@@ -211,10 +215,7 @@ class ReporteMensualListView(LoginRequiredMixin,ModulePermissionMixin,ReporteMen
             elif consolidado == "no":
                 qs = qs.filter(sucursal__isnull=False)
 
-            if self.request.user.is_superuser and propietario:
-                qs = qs.filter(propietario=propietario)
-
-        return qs.order_by("-anio", "-mes", "sucursal__nombre", "id")
+        return qs.order_by("-anio", "-mes", "tipo_periodo", "sucursal__nombre", "id")
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
@@ -261,7 +262,7 @@ class ReportePromocionesView(
         # =====================================
 
         sucursales = list(
-            self.get_sucursales_usuario()
+            get_sucursales_reporte(self.request.user)
             .filter(activa=True)
             .order_by("nombre")
         )

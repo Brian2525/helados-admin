@@ -20,7 +20,7 @@ class AlcanceReporteMensual:
 
 def get_sucursales_usuario(usuario) -> QuerySet:
     if usuario.is_superuser:
-        return Sucursal.objects.all()
+        return Sucursal.objects.filter(propietario=usuario)
 
     return (
         Sucursal.objects.filter(
@@ -33,7 +33,7 @@ def get_sucursales_usuario(usuario) -> QuerySet:
 
 def usuario_tiene_acceso_a_sucursal(usuario, sucursal: Sucursal) -> bool:
     if usuario.is_superuser:
-        return True
+        return sucursal.propietario_id == usuario.id
 
     if sucursal.propietario_id == usuario.id:
         return True
@@ -48,15 +48,13 @@ def resolver_alcance_reporte(
     propietario_id: int | None = None,
 ) -> AlcanceReporteMensual:
     """
-    Reglas:
-    - Si se solicita sucursal específica:
-        * superuser, propietario de la sucursal o usuario asignado pueden generar.
-        * el propietario del reporte se toma desde sucursal.propietario.
-    - Si se solicita consolidado:
-        * superuser puede generar para cualquier propietario (requiere propietario_id).
-        * usuario normal solo puede generar su propio consolidado si es propietario.
-        * usuarios asignados a sucursales NO pueden generar consolidado.
+    La cuenta superusuario solo accede a sus propias sucursales y reportes.
+    Otros usuarios conservan acceso a sucursales asignadas; el consolidado
+    reúne únicamente sucursales de las que el usuario es propietario.
     """
+    if propietario_id is not None and propietario_id != usuario.id:
+        raise PermissionDenied("No puedes consultar reportes de otro propietario.")
+
     if sucursal_id:
         try:
             sucursal = Sucursal.objects.select_related("propietario").get(pk=sucursal_id)
@@ -81,34 +79,7 @@ def resolver_alcance_reporte(
             sucursales_ids=[sucursal.id],
         )
 
-    # Consolidado
-    if usuario.is_superuser:
-        if not propietario_id:
-            raise ValidationError(
-                {"propietario": "Para un consolidado como superusuario debes indicar propietario_id."}
-            )
-
-        try:
-            propietario = User.objects.get(pk=propietario_id)
-        except User.DoesNotExist:
-            raise ValidationError({"propietario": "El propietario indicado no existe."})
-
-        sucursales_qs = Sucursal.objects.filter(propietario=propietario)
-
-        if not sucursales_qs.exists():
-            raise ValidationError(
-                {"propietario": "El propietario no tiene sucursales para consolidar."}
-            )
-
-        return AlcanceReporteMensual(
-            propietario=propietario,
-            sucursal=None,
-            consolidado=True,
-            sucursales_qs=sucursales_qs,
-            sucursales_ids=list(sucursales_qs.values_list("id", flat=True)),
-        )
-
-    # Usuario normal: consolidado solo si es propietario
+    # Consolidado solo de sucursales propias.
     sucursales_propias = Sucursal.objects.filter(propietario=usuario)
 
     if not sucursales_propias.exists():

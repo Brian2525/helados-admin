@@ -1,36 +1,30 @@
 # apps/reportes/forms.py
 
 from django import forms
-from django.contrib.auth.models import User
+from django.utils import timezone
 
 from apps.sucursales.models import Sucursal
+from apps.reportes.services.periodos import obtener_rango_fijo
 
 
 class ReporteMensualGenerarForm(forms.Form):
-    anio = forms.IntegerField(
-        min_value=2000,
-        max_value=2100,
-        label="Año",
-    )
+    tipo_periodo = forms.ChoiceField(label="Tipo de periodo", choices=[
+        ("mensual", "Mensual"), ("bimestral", "Bimestral"),
+        ("trimestral", "Trimestral"), ("anual", "Anual"),
+    ])
+    anio = forms.ChoiceField(label="Año")
 
-    mes = forms.IntegerField(
-        min_value=1,
-        max_value=12,
-        label="Mes",
-    )
+    mes = forms.ChoiceField(label="Mes", choices=[
+        (1, "Enero"), (2, "Febrero"), (3, "Marzo"), (4, "Abril"),
+        (5, "Mayo"), (6, "Junio"), (7, "Julio"), (8, "Agosto"),
+        (9, "Septiembre"), (10, "Octubre"), (11, "Noviembre"), (12, "Diciembre"),
+    ])
 
     sucursal = forms.ModelChoiceField(
         queryset=Sucursal.objects.none(),
         required=False,
-        empty_label="Todas las sucursales permitidas",
+        empty_label="Todas mis sucursales (consolidado)",
         label="Sucursal",
-    )
-
-    propietario = forms.ModelChoiceField(
-        queryset=User.objects.all().order_by("username"),
-        required=False,
-        label="Propietario",
-        help_text="Solo aplica para consolidado cuando el usuario es superusuario.",
     )
 
     def __init__(self, *args, usuario=None, sucursales_qs=None, **kwargs):
@@ -38,25 +32,24 @@ class ReporteMensualGenerarForm(forms.Form):
         self.usuario = usuario
 
         self.fields["sucursal"].queryset = sucursales_qs or Sucursal.objects.none()
-
-        if not usuario or not usuario.is_superuser:
-            self.fields.pop("propietario", None)
+        hoy = timezone.localdate()
+        self.fields["anio"].choices = [(str(anio), str(anio)) for anio in range(hoy.year, 1999, -1)]
+        self.fields["anio"].initial = str(hoy.year)
+        self.fields["mes"].initial = str(hoy.month)
+        self.fields["tipo_periodo"].initial = "mensual"
 
     def clean(self):
         cleaned_data = super().clean()
 
-        sucursal = cleaned_data.get("sucursal")
-
-        if self.usuario and self.usuario.is_superuser:
-            propietario = cleaned_data.get("propietario")
-
-            # Si es consolidado y superuser, debe indicar propietario.
-            if sucursal is None and propietario is None:
-                self.add_error(
-                    "propietario",
-                    "Debes seleccionar un propietario para generar un consolidado como superusuario.",
-                )
-
+        if cleaned_data.get("anio"):
+            cleaned_data["anio"] = int(cleaned_data["anio"])
+        if cleaned_data.get("mes"):
+            cleaned_data["mes"] = int(cleaned_data["mes"])
+        if cleaned_data.get("anio") and cleaned_data.get("mes") and cleaned_data.get("tipo_periodo"):
+            try:
+                obtener_rango_fijo(cleaned_data["anio"], cleaned_data["mes"], cleaned_data["tipo_periodo"])
+            except forms.ValidationError as error:
+                self.add_error("mes", error)
         return cleaned_data
 
 
@@ -95,20 +88,12 @@ class ReporteMensualFiltroForm(forms.Form):
         ],
     )
 
-    propietario = forms.ModelChoiceField(
-        queryset=User.objects.all().order_by("username"),
-        required=False,
-        label="Propietario",
-    )
-
     def __init__(self, *args, usuario=None, sucursales_qs=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.usuario = usuario
 
         self.fields["sucursal"].queryset = sucursales_qs or Sucursal.objects.none()
 
-        if not usuario or not usuario.is_superuser:
-            self.fields.pop("propietario", None)
 
     def clean(self):
         cleaned_data = super().clean()

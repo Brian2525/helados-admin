@@ -137,6 +137,7 @@ class BuildersServiceTests(TestCase):
             ventas=ventas,
             gastos=gastos,
             nomina=nomina,
+            cuentas_por_pagar={},
             sucursales_resumen=sucursales_resumen,
             schema_version=1,
         )
