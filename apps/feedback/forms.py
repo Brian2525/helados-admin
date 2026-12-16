@@ -12,7 +12,6 @@ class FeedbackForm(TailwindModelForm):
         model = Feedback
         fields = [
             "descripcion",
-            "captura",
         ]
 
         widgets = {
@@ -28,9 +27,4 @@ class FeedbackForm(TailwindModelForm):
                 }
             ),
 
-            "captura": forms.ClearableFileInput(
-                attrs={
-                    "class": "w-full"
-                }
-            ),
         }

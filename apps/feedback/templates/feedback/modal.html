@@ -1,6 +1,6 @@
 <div
     id="feedback-modal"
-    class="hidden fixed inset-0 z-50"
+    class="hidden fixed inset-0 z-50 overflow-y-auto"
 >
     <div
         class="absolute inset-0 bg-black/40"
@@ -9,9 +9,9 @@
 
     <div class="relative flex min-h-screen items-center justify-center p-4">
 
-        <div class="w-full max-w-lg rounded-2xl bg-white shadow-xl">
+        <div class="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white shadow-xl">
 
-            <div class="flex items-center justify-between border-b p-5">
+            <div id="feedback-encabezado" class="flex items-center justify-between border-b p-5">
 
                 <div>
                     <h2 class="text-lg font-semibold">
@@ -35,7 +35,8 @@
 
             <form
                 id="feedback-form"
-                enctype="multipart/form-data"
+                action="{% url 'feedback:crear' %}"
+                method="post"
                 class="space-y-5 p-5"
             >
 
@@ -55,21 +56,6 @@
                         class="mt-1 w-full rounded-lg border-gray-300"
                         placeholder="Describe el problema..."
                     ></textarea>
-
-                </div>
-
-                <div>
-
-                    <label class="block text-sm font-medium">
-                        Captura de pantalla
-                    </label>
-
-                    <input
-                        type="file"
-                        name="captura"
-                        accept="image/*"
-                        class="mt-2 w-full text-sm"
-                    >
 
                 </div>
 
@@ -95,6 +81,8 @@
 
                 <div
                     id="feedback-error"
+                    role="status"
+                    aria-live="polite"
                     class="hidden rounded-lg bg-red-50 p-3 text-sm text-red-700"
                 ></div>
 
@@ -118,6 +106,15 @@
                 </div>
 
             </form>
+
+            <div id="feedback-confirmacion" class="hidden p-6 text-center" role="status" aria-live="polite">
+                <h2 class="text-xl font-bold text-slate-900">Gracias por ayudarnos a mejorar el sistema</h2>
+                <p class="mt-2 text-slate-600">Tu reporte se envió correctamente.</p>
+                <button type="button" onclick="cerrarFeedback()"
+                        class="mt-6 min-h-12 rounded-lg bg-blue-600 px-6 py-3 font-semibold text-white hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
+                    Cerrar
+                </button>
+            </div>
 
         </div>
 
