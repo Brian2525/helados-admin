@@ -112,6 +112,8 @@ class ExistenciasCatalogoPOSTests(TestCase):
         self.assertEqual([item["nombre"] for item in respuesta.context["por_preparar"]], ["Toppings · Nuez"])
         self.assertContains(respuesta, "Favor de preparar Toppings · Nuez · quedan 0 pzas · el mínimo es 2 pzas")
         self.assertContains(respuesta, 'id="modal-preparar"', count=1)
+        self.assertContains(respuesta, f'href="{reverse("inventario:preparacion_list")}"')
+        self.assertContains(respuesta, "Continuar vendiendo")
 
         self.activar(self.norte)
         respuesta = self.client.get(self.url)

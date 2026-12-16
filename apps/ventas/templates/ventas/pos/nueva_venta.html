@@ -163,8 +163,12 @@
             <li>Favor de preparar {{ item.nombre }} · quedan {{ item.existencia }} · el mínimo es {{ item.stock_minimo_preparacion }}</li>
             {% endfor %}
         </ul>
-        <button type="button" onclick="document.getElementById('modal-preparar').remove()"
-                class="m-4 rounded-lg bg-blue-600 px-5 py-3 font-semibold text-white">Continuar vendiendo</button>
+        <div class="flex flex-wrap gap-3 p-4">
+            <button type="button" onclick="document.getElementById('modal-preparar').remove()"
+                    class="min-h-12 rounded-lg border border-slate-300 bg-white px-5 py-3 font-semibold text-slate-700 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">Continuar vendiendo</button>
+            <a href="{% url 'inventario:preparacion_list' %}"
+               class="inline-flex min-h-12 items-center justify-center rounded-lg bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">Ir a preparación</a>
+        </div>
     </div>
 </div>
 {% endif %}
