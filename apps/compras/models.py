@@ -7,6 +7,8 @@ from decimal import Decimal
 from django.db.models import Sum
 from apps.gastos.models import Gasto, CategoriaGasto, validar_categoria_de_sucursal
 from django.contrib.auth.models import User
+from django.core.exceptions import ValidationError
+from django.core.validators import MinValueValidator
 
 # Create your models here.
 class Proveedor(models.Model):
@@ -59,6 +61,38 @@ class Proveedor(models.Model):
             )
 
         return queryset.order_by("nombre")
+
+
+class ConfiguracionCompraInsumo(models.Model):
+    sucursal = models.ForeignKey(Sucursal, on_delete=models.PROTECT)
+    variante = models.ForeignKey("inventario.VarianteProducto", on_delete=models.PROTECT)
+    proveedor = models.ForeignKey(Proveedor, on_delete=models.PROTECT)
+    plazo_entrega_dias = models.PositiveIntegerField()
+    presentacion_compra = models.DecimalField(
+        max_digits=12, decimal_places=4,
+        validators=[MinValueValidator(Decimal("0.0001"))],
+        help_text="Cantidad por presentación en la unidad de inventario del insumo.",
+    )
+    dias_cobertura_compra = models.PositiveIntegerField(
+        default=14,
+        validators=[MinValueValidator(1)],
+        help_text="Días que debe cubrir la compra desde su entrega.",
+    )
+
+    class Meta:
+        constraints = [models.UniqueConstraint(
+            fields=["sucursal", "variante"], name="uniq_compra_insumo_sucursal_variante",
+        )]
+
+    def clean(self):
+        super().clean()
+        propietario = self.sucursal.empresa.propietario_id if self.sucursal.empresa_id else self.sucursal.propietario_id
+        if propietario is None or self.proveedor.propietario_id != propietario:
+            raise ValidationError({"proveedor": "El proveedor debe pertenecer al propietario de la sucursal."})
+        if not self.proveedor.activo:
+            raise ValidationError({"proveedor": "El proveedor debe estar activo."})
+        if not self.variante.producto.controlar_inventario:
+            raise ValidationError({"variante": "El insumo debe controlar inventario."})
     
 class CuentaPorPagar(models.Model):
     def clean(self):

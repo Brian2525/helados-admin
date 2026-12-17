@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Proveedor, CuentaPorPagar
+from .models import Proveedor, CuentaPorPagar, ConfiguracionCompraInsumo
 from apps.gastos.categorias import CategoriaPorSucursalAdminMixin
 
 
@@ -17,5 +17,11 @@ class CuentaPorPagarAdmin(CategoriaPorSucursalAdminMixin, admin.ModelAdmin):
 
 admin.site.register(Proveedor, ProveedorAdmin)
 admin.site.register(CuentaPorPagar, CuentaPorPagarAdmin)
+
+
+@admin.register(ConfiguracionCompraInsumo)
+class ConfiguracionCompraInsumoAdmin(admin.ModelAdmin):
+    list_display = ["sucursal", "variante", "proveedor", "plazo_entrega_dias", "presentacion_compra", "dias_cobertura_compra"]
+    list_select_related = ["sucursal", "variante", "proveedor"]
 
 # Register your models here.

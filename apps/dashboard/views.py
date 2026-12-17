@@ -10,6 +10,8 @@ from apps.sucursales.models import Sucursal
 from apps.servicios.models import ServicioRecurrente, PagoServicio
 from django.contrib.auth.mixins import LoginRequiredMixin
 from apps.core.mixins import SucursalPermissionMixin, ModulePermissionMixin
+from apps.compras.models import ConfiguracionCompraInsumo
+from apps.compras.services_recomendacion import sugerencia_compra_centralizada
 
 from django.db.models import (
     Sum,
@@ -23,6 +25,47 @@ class DashboardView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequired
 
     template_name = "dashboard/home.html"
     module_permission = "administracion"
+
+    def get_recomendaciones_compra(self, sucursales, sucursal_seleccionada):
+        permitidas = list(sucursales.filter(activa=True).select_related("empresa"))
+        permitidas_ids = {s.pk for s in permitidas}
+        if sucursal_seleccionada:
+            seleccion = next((s for s in permitidas if str(s.pk) == str(sucursal_seleccionada)), None)
+            if seleccion:
+                permitidas = [s for s in permitidas if s.empresa_id == seleccion.empresa_id]
+
+        configuraciones = (ConfiguracionCompraInsumo.objects
+            .filter(sucursal__in=permitidas)
+            .select_related("variante__producto", "sucursal__empresa")
+            .order_by("sucursal__empresa_id", "variante__producto__nombre", "variante__nombre"))
+        grupos = {}
+        for configuracion in configuraciones:
+            clave = (configuracion.sucursal.empresa_id, configuracion.variante_id)
+            grupos[clave] = configuracion.variante
+
+        recomendaciones = []
+        for (empresa_id, _), variante in grupos.items():
+            if empresa_id is None:
+                recomendaciones.append({
+                    "variante": variante,
+                    "empresa": None,
+                    "sucursales": [],
+                    "motivo_revision": "Asignar las sucursales a una empresa para consolidar la compra.",
+                })
+                continue
+            todas = list(Sucursal.objects.filter(empresa_id=empresa_id, activa=True).order_by("nombre"))
+            if any(s.pk not in permitidas_ids for s in todas):
+                recomendaciones.append({
+                    "variante": variante,
+                    "empresa": todas[0].empresa if todas else None,
+                    "sucursales": [],
+                    "motivo_revision": "Se requiere acceso a todas las sucursales de la empresa para consolidar.",
+                })
+                continue
+            recomendacion = sugerencia_compra_centralizada(todas, variante)
+            recomendacion["empresa"] = todas[0].empresa
+            recomendaciones.append(recomendacion)
+        return recomendaciones
 
     def dispatch(self, request, *args, **kwargs):
         print("Usuario:", request.user)
@@ -351,6 +394,17 @@ class DashboardView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequired
             int(sucursal_id)
             if sucursal_id
             else None
+        )
+
+        context["recomendaciones_compra"] = self.get_recomendaciones_compra(
+            sucursales, sucursal_id,
+        )
+        perfil = getattr(self.request.user, "perfil", None)
+        context["puede_ajustar_inventario"] = (
+            self.request.user.is_superuser or bool(perfil and perfil.inventario)
+        )
+        context["puede_registrar_cuenta"] = (
+            self.request.user.is_superuser or bool(perfil and perfil.finanzas)
         )
 
         context["cortes_automaticos_pendientes"] = self.filtrar_por_sucursal_usuario(
