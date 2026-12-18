@@ -64,6 +64,7 @@ class CambiarEmpresaView(LoginRequiredMixin, View):
         destino = {
             "pos": "sucursales:seleccionar_sucursal",
             "administracion": "sucursales:list",
+            "dashboard": "dashboard:home",
         }.get(origen, "inicio")
         if EMPRESA_ACTIVA in request.session and request.session[EMPRESA_ACTIVA] == (empresa.pk if empresa else None):
             if desde_pos:

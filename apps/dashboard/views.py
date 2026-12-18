@@ -35,35 +35,25 @@ class DashboardView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequired
                 permitidas = [s for s in permitidas if s.empresa_id == seleccion.empresa_id]
 
         configuraciones = (ConfiguracionCompraInsumo.objects
-            .filter(sucursal__in=permitidas)
-            .select_related("variante__producto", "sucursal__empresa")
-            .order_by("sucursal__empresa_id", "variante__producto__nombre", "variante__nombre"))
-        grupos = {}
-        for configuracion in configuraciones:
-            clave = (configuracion.sucursal.empresa_id, configuracion.variante_id)
-            grupos[clave] = configuracion.variante
+            .filter(empresa_id__in={s.empresa_id for s in permitidas if s.empresa_id})
+            .select_related("variante__producto", "empresa")
+            .order_by("empresa_id", "variante__producto__nombre", "variante__nombre"))
 
         recomendaciones = []
-        for (empresa_id, _), variante in grupos.items():
-            if empresa_id is None:
-                recomendaciones.append({
-                    "variante": variante,
-                    "empresa": None,
-                    "sucursales": [],
-                    "motivo_revision": "Asignar las sucursales a una empresa para consolidar la compra.",
-                })
-                continue
+        for configuracion in configuraciones:
+            empresa_id = configuracion.empresa_id
+            variante = configuracion.variante
             todas = list(Sucursal.objects.filter(empresa_id=empresa_id, activa=True).order_by("nombre"))
             if any(s.pk not in permitidas_ids for s in todas):
                 recomendaciones.append({
                     "variante": variante,
-                    "empresa": todas[0].empresa if todas else None,
+                    "empresa": configuracion.empresa,
                     "sucursales": [],
                     "motivo_revision": "Se requiere acceso a todas las sucursales de la empresa para consolidar.",
                 })
                 continue
             recomendacion = sugerencia_compra_centralizada(todas, variante)
-            recomendacion["empresa"] = todas[0].empresa
+            recomendacion["empresa"] = configuracion.empresa
             recomendaciones.append(recomendacion)
         return recomendaciones
 

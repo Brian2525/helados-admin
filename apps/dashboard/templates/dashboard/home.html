@@ -123,7 +123,7 @@ Dashboard
         <section class="mt-6 rounded-xl border border-blue-200 bg-white p-5" aria-labelledby="que-pedir-hoy">
             <h2 id="que-pedir-hoy" class="text-lg font-semibold text-gray-800">Qué pedir hoy</h2>
             <p class="mt-1 text-sm text-gray-600">Consulta para compra centralizada. Verifica los pedidos pendientes antes de contactar al proveedor.</p>
-            <p class="mt-1 text-sm text-gray-600">Empresa: {% if empresa_activa %}{{ empresa_activa.nombre }}{% else %}todas las empresas permitidas{% endif %} · <a class="text-blue-700 underline" href="{% url 'sucursales:empresas' %}">Cambiar empresa</a></p>
+            <p class="mt-1 text-sm text-gray-600">Empresa:<b> {% if empresa_activa %}{{ empresa_activa.nombre }}</b>{% else %}todas las empresas permitidas{% endif %} · <a class="text-blue-700 underline" href="{% url 'sucursales:empresas' %}">Cambiar empresa</a></p>
 
             {% for item in recomendaciones_compra %}
                 <div class="mt-4 rounded-lg border p-4">
@@ -134,7 +134,7 @@ Dashboard
                     {% else %}
                         <p class="mt-2 text-sm">
                             {% if item.pedir_hoy %}
-                                Pedir hoy: <strong>{{ item.cantidad_sugerida|floatformat:"-4" }} {{ item.variante.get_unidad_medida_display }}</strong>
+                                Pedir hoy: <strong>{{ item.cantidad_presentaciones }} {{ item.nombre_presentacion }}{{ item.cantidad_presentaciones|pluralize }} de {{ item.presentacion_compra|floatformat:"-4" }} {{ item.variante.unidad_medida|upper }} cada una</strong> ({{ item.cantidad_sugerida|floatformat:"-4" }} {{ item.variante.unidad_medida|upper }} en total)
                             {% else %}
                                 Aún no es necesario pedir.
                             {% endif %}

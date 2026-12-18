@@ -14,33 +14,39 @@ def sugerencia_compra_insumo(sucursal, variante, *, instante=None):
         "plazo_entrega_dias": None,
         "dias_cobertura_compra": None,
         "presentacion_compra": None,
+        "nombre_presentacion": None,
         "pedir_hoy": None,
         "cantidad_sugerida": None,
+        "cantidad_presentaciones": None,
         "necesidad_sin_redondear": None,
         "verificar_pedidos_pendientes": True,
     }
     if cobertura["motivo_revision"]:
         return resultado
 
+    if sucursal.empresa_id is None:
+        resultado["motivo_revision"] = "Asignar la sucursal a una empresa para la compra centralizada."
+        return resultado
+
     configuracion = (ConfiguracionCompraInsumo.objects
-        .filter(sucursal=sucursal, variante=variante)
-        .select_related("proveedor", "sucursal__empresa", "variante__producto")
+        .filter(empresa_id=sucursal.empresa_id, variante=variante)
+        .select_related("proveedor", "empresa", "variante__producto")
         .first())
     if configuracion is None:
         resultado["motivo_revision"] = "Configurar proveedor habitual, plazo, presentación y días de cobertura."
         return resultado
 
-    propietario = (sucursal.empresa.propietario_id if sucursal.empresa_id
-                   else sucursal.propietario_id)
+    propietario = sucursal.empresa.propietario_id
     if configuracion.proveedor.propietario_id != propietario or not configuracion.proveedor.activo:
-        resultado["motivo_revision"] = "Verificar proveedor habitual de la sucursal."
+        resultado["motivo_revision"] = "Verificar proveedor habitual de la empresa."
         return resultado
     resultado["proveedor"] = configuracion.proveedor
     resultado["plazo_entrega_dias"] = configuracion.plazo_entrega_dias
     resultado["dias_cobertura_compra"] = configuracion.dias_cobertura_compra
     resultado["presentacion_compra"] = configuracion.presentacion_compra
+    resultado["nombre_presentacion"] = configuracion.nombre_presentacion
 
-    if configuracion.presentacion_compra <= 0 or configuracion.dias_cobertura_compra <= 0:
+    if configuracion.presentacion_compra <= 0 or configuracion.dias_cobertura_compra <= 0 or not configuracion.nombre_presentacion.strip():
         resultado["motivo_revision"] = "Verificar presentación y días de cobertura de la compra."
         return resultado
 
@@ -55,11 +61,13 @@ def sugerencia_compra_insumo(sucursal, variante, *, instante=None):
     resultado["necesidad_sin_redondear"] = necesidad
     if not pedir_hoy:
         resultado["cantidad_sugerida"] = Decimal("0")
+        resultado["cantidad_presentaciones"] = 0
         return resultado
 
     presentacion = configuracion.presentacion_compra
     unidades = (necesidad / presentacion).to_integral_value(rounding=ROUND_CEILING)
     resultado["cantidad_sugerida"] = unidades * presentacion
+    resultado["cantidad_presentaciones"] = int(unidades)
     return resultado
 
 
@@ -72,6 +80,9 @@ def sugerencia_compra_centralizada(sucursales, variante, *, instante=None):
         "proveedor": None,
         "pedir_hoy": None,
         "cantidad_sugerida": None,
+        "cantidad_presentaciones": None,
+        "presentacion_compra": None,
+        "nombre_presentacion": None,
         "motivo_revision": None,
         "verificar_pedidos_pendientes": True,
     }
@@ -93,25 +104,19 @@ def sugerencia_compra_centralizada(sucursales, variante, *, instante=None):
         return resultado
 
     referencia = filas[0]
-    if any(
-        fila["proveedor"].pk != referencia["proveedor"].pk
-        or fila["presentacion_compra"] != referencia["presentacion_compra"]
-        or fila["plazo_entrega_dias"] != referencia["plazo_entrega_dias"]
-        or fila["dias_cobertura_compra"] != referencia["dias_cobertura_compra"]
-        for fila in filas[1:]
-    ):
-        resultado["motivo_revision"] = "Unificar proveedor, plazo, presentación y días de cobertura entre sucursales."
-        return resultado
-
     resultado["proveedor"] = referencia["proveedor"]
+    resultado["presentacion_compra"] = referencia["presentacion_compra"]
+    resultado["nombre_presentacion"] = referencia["nombre_presentacion"]
     pedir_hoy = any(fila["pedir_hoy"] for fila in filas)
     resultado["pedir_hoy"] = pedir_hoy
     if not pedir_hoy:
         resultado["cantidad_sugerida"] = Decimal("0")
+        resultado["cantidad_presentaciones"] = 0
         return resultado
 
     necesidad = sum((fila["necesidad_sin_redondear"] for fila in filas), Decimal("0"))
     presentacion = referencia["presentacion_compra"]
     unidades = (necesidad / presentacion).to_integral_value(rounding=ROUND_CEILING)
     resultado["cantidad_sugerida"] = unidades * presentacion
+    resultado["cantidad_presentaciones"] = int(unidades)
     return resultado

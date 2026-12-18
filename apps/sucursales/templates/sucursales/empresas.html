@@ -1,28 +1,45 @@
 {% extends "core/base_dashboard.html" %}
 {% block title %}Empresas{% endblock %}
 {% block content %}
-<div class="mx-auto max-w-3xl space-y-5">
+<div class="mx-auto max-w-5xl space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
         <h1 class="text-2xl font-bold text-slate-900">Empresas</h1>
         <a href="{% url 'sucursales:empresa_create' %}" class="rounded-lg bg-sky-700 px-4 py-2 text-white">Nueva empresa</a>
     </div>
-    <ul class="divide-y rounded-xl border border-slate-200 bg-white">
-        {% for empresa in empresas %}
-            <li class="flex items-center justify-between gap-3 p-4">
-                <span class="font-medium text-slate-900">{{ empresa.nombre }}</span>
-                {% if empresa == empresa_activa %}
-                    <a href="{% url 'sucursales:list' %}" class="font-medium text-sky-800">Ver sucursales</a>
-                {% else %}
-                    <form method="post" action="{% url 'sucursales:cambiar_empresa' %}">
-                        {% csrf_token %}
-                        <input type="hidden" name="origen" value="administracion">
-                        <button name="empresa" value="{{ empresa.pk }}" class="font-medium text-sky-800">Administrar sucursales</button>
-                    </form>
-                {% endif %}
-            </li>
-        {% empty %}
-            <li class="p-4 text-slate-600">Todavía no administras ninguna empresa.</li>
-        {% endfor %}
-    </ul>
+    <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
+        <table class="min-w-full text-sm">
+            <thead class="bg-slate-50 text-slate-600">
+                <tr>
+                    <th scope="col" class="px-4 py-3 text-left font-semibold">Empresa</th>
+                    <th scope="col" class="px-4 py-3 text-left font-semibold">Estado</th>
+                    <th scope="col" class="px-4 py-3 text-left font-semibold">Acciones</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200">
+                {% for empresa in empresas %}
+                    <tr class="{% if empresa == empresa_activa %}bg-emerald-50{% endif %}">
+                        <td class="px-4 py-4 font-medium text-slate-900">{{ empresa.nombre }}</td>
+                        <td class="px-4 py-4">
+                            {% if empresa == empresa_activa %}
+                                <span class="inline-flex rounded-full bg-emerald-100 px-3 py-1 font-semibold text-emerald-800">Empresa activa</span>
+                            {% else %}
+                                <span class="text-slate-500">—</span>
+                            {% endif %}
+                        </td>
+                        <td class="px-4 py-4">
+                            <form method="post" action="{% url 'sucursales:cambiar_empresa' %}" class="flex flex-wrap gap-2">
+                                {% csrf_token %}
+                                <input type="hidden" name="empresa" value="{{ empresa.pk }}">
+                                <button type="submit" name="origen" value="administracion" class="rounded-lg border border-sky-700 px-3 py-2 font-medium text-sky-800 hover:bg-sky-50">Administrar sucursales</button>
+                                <button type="submit" name="origen" value="dashboard" class="rounded-lg bg-sky-700 px-3 py-2 font-medium text-white hover:bg-sky-800">Ver dashboard</button>
+                            </form>
+                        </td>
+                    </tr>
+                {% empty %}
+                    <tr><td colspan="3" class="px-4 py-5 text-slate-600">Todavía no administras ninguna empresa.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
 </div>
 {% endblock %}

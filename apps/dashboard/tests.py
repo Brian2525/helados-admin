@@ -23,7 +23,7 @@ class RecomendacionesDashboardTests(TestCase):
         )
         self.proveedor = Proveedor.objects.create(propietario=self.dueno, nombre="Proveedor", telefono="5551234")
         ConfiguracionCompraInsumo.objects.create(
-            sucursal=self.centro, variante=self.variante, proveedor=self.proveedor,
+            empresa=self.empresa, variante=self.variante, proveedor=self.proveedor,
             plazo_entrega_dias=2, presentacion_compra=18,
         )
         self.url = reverse("dashboard:home")
@@ -37,14 +37,17 @@ class RecomendacionesDashboardTests(TestCase):
                 {"sucursal": self.norte, "dias_cobertura": Decimal("3"), "motivo_revision": None},
             ],
             "proveedor": self.proveedor, "pedir_hoy": True,
-            "cantidad_sugerida": Decimal("36"), "motivo_revision": None,
+            "cantidad_sugerida": Decimal("36"), "cantidad_presentaciones": 2,
+            "nombre_presentacion": "caja", "presentacion_compra": Decimal("18"),
+            "motivo_revision": None,
         }
         with patch("apps.dashboard.views.sugerencia_compra_centralizada", return_value=datos) as calcular:
             respuesta = self.client.get(self.url, {"sucursal": self.centro.pk})
         self.assertEqual(respuesta.status_code, 200)
         self.assertEqual({s.pk for s in calcular.call_args.args[0]}, {self.centro.pk, self.norte.pk})
         self.assertContains(respuesta, "Qué pedir hoy")
-        self.assertContains(respuesta, "36 Litro")
+        self.assertContains(respuesta, "2 cajas de 18 L cada una")
+        self.assertContains(respuesta, "36 L en total")
         self.assertContains(respuesta, "Proveedor")
         self.assertContains(respuesta, reverse("inventario:recepcion_list"))
         self.assertContains(respuesta, reverse("inventario:revisar_inventario"))

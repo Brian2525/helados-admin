@@ -15,7 +15,8 @@ class SugerenciaCompraTests(TestCase):
     def setUp(self):
         self.dueno = User.objects.create_user(username="dueno")
         self.otro = User.objects.create_user(username="otro")
-        self.sucursal = Sucursal.objects.create(nombre="Centro", propietario=self.dueno)
+        self.empresa = Empresa.objects.create(nombre="Helados", propietario=self.dueno)
+        self.sucursal = Sucursal.objects.create(nombre="Centro", empresa=self.empresa)
         self.base = VarianteProducto.objects.create(
             producto=Producto.objects.create(nombre="Base", tipo="insumo", controlar_inventario=True),
             nombre="Vainilla", unidad_medida="l",
@@ -24,7 +25,7 @@ class SugerenciaCompraTests(TestCase):
 
     def configurar(self, **cambios):
         datos = dict(
-            sucursal=self.sucursal, variante=self.base, proveedor=self.proveedor,
+            empresa=self.empresa, variante=self.base, proveedor=self.proveedor,
             plazo_entrega_dias=2, presentacion_compra=Decimal("18"), dias_cobertura_compra=14,
         )
         datos.update(cambios)
@@ -47,6 +48,8 @@ class SugerenciaCompraTests(TestCase):
         # 2 días de entrega + 14 de cobertura + 1 de reserva = 85 L; 85 - 15 = 70 L.
         self.assertTrue(datos["pedir_hoy"])
         self.assertEqual(datos["cantidad_sugerida"], Decimal("72"))
+        self.assertEqual(datos["cantidad_presentaciones"], 4)
+        self.assertEqual(datos["nombre_presentacion"], "caja")
         self.assertEqual(datos["proveedor"], self.proveedor)
         self.assertTrue(datos["verificar_pedidos_pendientes"])
         with patch("apps.compras.services_recomendacion.cobertura_semanal_insumo", return_value=self.cobertura("16")):
@@ -66,15 +69,8 @@ class SugerenciaCompraTests(TestCase):
             self.configurar(proveedor=ajeno)
 
     def test_compra_central_suma_necesidades_y_redondea_una_vez(self):
-        empresa = Empresa.objects.create(nombre="Helados", propietario=self.dueno)
-        self.sucursal.empresa = empresa
-        self.sucursal.save(update_fields=["empresa"])
-        segunda = Sucursal.objects.create(nombre="Norte", empresa=empresa)
+        segunda = Sucursal.objects.create(nombre="Norte", empresa=self.empresa)
         self.configurar()
-        ConfiguracionCompraInsumo.objects.create(
-            sucursal=segunda, variante=self.base, proveedor=self.proveedor,
-            plazo_entrega_dias=2, presentacion_compra=18,
-        )
 
         def cobertura(sucursal, variante, instante=None):
             datos = self.cobertura("15" if sucursal == self.sucursal else "14")
@@ -86,18 +82,18 @@ class SugerenciaCompraTests(TestCase):
         self.assertTrue(datos["pedir_hoy"])
         # Necesidades 70 + 71 L: una compra central de ocho cajas de 18 L.
         self.assertEqual(datos["cantidad_sugerida"], Decimal("144"))
+        self.assertEqual(datos["cantidad_presentaciones"], 8)
         self.assertEqual(len(datos["sucursales"]), 2)
 
-    def test_compra_central_no_oculta_sucursal_sin_configuracion(self):
-        empresa = Empresa.objects.create(nombre="Helados", propietario=self.dueno)
-        self.sucursal.empresa = empresa
-        self.sucursal.save(update_fields=["empresa"])
-        segunda = Sucursal.objects.create(nombre="Norte", empresa=empresa)
+    def test_compra_central_no_oculta_sucursal_sin_historial(self):
+        segunda = Sucursal.objects.create(nombre="Norte", empresa=self.empresa)
         self.configurar()
 
         def cobertura(sucursal, variante, instante=None):
             datos = self.cobertura("15")
             datos["sucursal"] = sucursal
+            if sucursal == segunda:
+                datos["motivo_revision"] = "Historial insuficiente."
             return datos
 
         with patch("apps.compras.services_recomendacion.cobertura_semanal_insumo", side_effect=cobertura):

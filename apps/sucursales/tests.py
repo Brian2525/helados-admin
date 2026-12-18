@@ -21,6 +21,26 @@ class SelectorEmpresaTests(TestCase):
         )
         cls.sucursal_norte.usuarios.add(cls.operador)
 
+    def test_ver_dashboard_cambia_empresa_y_abre_dashboard(self):
+        self.client.force_login(self.propietario)
+        sesion = self.client.session
+        sesion["empresa_activa_id"] = self.norte.pk
+        sesion["sucursal_activa_id"] = self.sucursal_norte.pk
+        sesion.save()
+
+        lista = self.client.get(reverse("sucursales:empresas"))
+        self.assertContains(lista, "Ver dashboard", count=2)
+        self.assertContains(lista, "Empresa activa", count=1)
+        self.assertContains(lista, "<table")
+        self.assertContains(lista, 'value="dashboard"', count=2)
+        respuesta = self.client.post(
+            reverse("sucursales:cambiar_empresa"),
+            {"empresa": self.centro.pk, "origen": "dashboard"},
+        )
+        self.assertRedirects(respuesta, reverse("dashboard:home"), fetch_redirect_response=False)
+        self.assertEqual(self.client.session["empresa_activa_id"], self.centro.pk)
+        self.assertNotIn("sucursal_activa_id", self.client.session)
+
     def test_cambiar_empresa_pide_confirmacion_si_hay_venta(self):
         self.client.force_login(self.propietario)
         sesion = self.client.session

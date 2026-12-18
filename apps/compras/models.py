@@ -2,7 +2,7 @@ from django.db import models
 import datetime 
 from django.utils import timezone
 from apps.gastos.models import CategoriaGasto
-from apps.sucursales.models import Sucursal
+from apps.sucursales.models import Empresa, Sucursal
 from decimal import Decimal
 from django.db.models import Sum
 from apps.gastos.models import Gasto, CategoriaGasto, validar_categoria_de_sucursal
@@ -64,7 +64,7 @@ class Proveedor(models.Model):
 
 
 class ConfiguracionCompraInsumo(models.Model):
-    sucursal = models.ForeignKey(Sucursal, on_delete=models.PROTECT)
+    empresa = models.ForeignKey(Empresa, on_delete=models.PROTECT)
     variante = models.ForeignKey("inventario.VarianteProducto", on_delete=models.PROTECT)
     proveedor = models.ForeignKey(Proveedor, on_delete=models.PROTECT)
     plazo_entrega_dias = models.PositiveIntegerField()
@@ -72,6 +72,11 @@ class ConfiguracionCompraInsumo(models.Model):
         max_digits=12, decimal_places=4,
         validators=[MinValueValidator(Decimal("0.0001"))],
         help_text="Cantidad por presentación en la unidad de inventario del insumo.",
+    )
+    nombre_presentacion = models.CharField(
+        max_length=40,
+        default="caja",
+        help_text="Nombre singular de la presentación, por ejemplo caja o bolsa.",
     )
     dias_cobertura_compra = models.PositiveIntegerField(
         default=14,
@@ -81,14 +86,13 @@ class ConfiguracionCompraInsumo(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(
-            fields=["sucursal", "variante"], name="uniq_compra_insumo_sucursal_variante",
+            fields=["empresa", "variante"], name="uniq_compra_insumo_empresa_variante",
         )]
 
     def clean(self):
         super().clean()
-        propietario = self.sucursal.empresa.propietario_id if self.sucursal.empresa_id else self.sucursal.propietario_id
-        if propietario is None or self.proveedor.propietario_id != propietario:
-            raise ValidationError({"proveedor": "El proveedor debe pertenecer al propietario de la sucursal."})
+        if self.proveedor.propietario_id != self.empresa.propietario_id:
+            raise ValidationError({"proveedor": "El proveedor debe pertenecer al propietario de la empresa."})
         if not self.proveedor.activo:
             raise ValidationError({"proveedor": "El proveedor debe estar activo."})
         if not self.variante.producto.controlar_inventario:
