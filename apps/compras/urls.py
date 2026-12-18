@@ -12,11 +12,13 @@ from .views import (
     RegistrarPagoCuentaView,
     CuentaPorPagarDetailView,
     ProgramarPagosView,
+    RecomendacionesCompraView,
 )
 
 app_name = "compras"
 
 urlpatterns = [
+    path("que-pedir-hoy/", RecomendacionesCompraView.as_view(), name="recomendaciones"),
 
     path(
         "proveedores/",

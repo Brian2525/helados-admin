@@ -1,6 +1,7 @@
 from django.shortcuts import render, reverse, redirect 
 from django.shortcuts import get_object_or_404
 from django.contrib.auth.mixins import LoginRequiredMixin
+from django.contrib.auth.mixins import UserPassesTestMixin
 from datetime import date
 from django.urls import reverse_lazy
 from django.views.generic import (
@@ -8,7 +9,8 @@ from django.views.generic import (
     CreateView,
     UpdateView,
     DeleteView,
-    DetailView
+    DetailView,
+    TemplateView,
 )
 from django.views import View
 from dateutil.relativedelta import relativedelta
@@ -29,6 +31,28 @@ from django.db.models import Q
 
 from django.utils import timezone
 from apps.core.mixins import SucursalQuerysetMixin, SucursalFormMixin,SucursalPermissionMixin,PropietarioQuerysetMixin, ModulePermissionMixin
+from .queries_recomendacion import tablas_recomendacion_compra
+
+
+class RecomendacionesCompraView(LoginRequiredMixin, UserPassesTestMixin, ModulePermissionMixin, SucursalPermissionMixin, TemplateView):
+    template_name = "compras/recomendaciones.html"
+    module_permission = "administracion"
+
+    def test_func(self):
+        perfil = getattr(self.request.user, "perfil", None)
+        return self.request.user.is_superuser or bool(perfil and perfil.administracion)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["tablas_compra"] = tablas_recomendacion_compra(self.get_sucursales_usuario())
+        perfil = getattr(self.request.user, "perfil", None)
+        context["puede_ajustar_inventario"] = (
+            self.request.user.is_superuser or bool(perfil and perfil.inventario)
+        )
+        context["puede_registrar_cuenta"] = (
+            self.request.user.is_superuser or bool(perfil and perfil.finanzas)
+        )
+        return context
 
 
 class ProveedorListView(ModulePermissionMixin, PropietarioQuerysetMixin,LoginRequiredMixin, ListView):

@@ -1,0 +1,88 @@
+﻿{% extends 'core/base_dashboard.html' %}
+{% block title %}Qué pedir hoy{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-7xl p-6">
+        <section class="mt-6 rounded-xl border border-blue-200 bg-white p-5" aria-labelledby="que-pedir-hoy">
+            <h2 id="que-pedir-hoy" class="text-lg font-semibold text-gray-800">Qué pedir hoy</h2>
+            <p class="mt-1 text-sm text-gray-600">Consulta para compra centralizada. Verifica los pedidos pendientes antes de contactar al proveedor.</p>
+            <p class="mt-1 text-sm text-gray-600">Empresa: <strong>{% if empresa_activa %}{{ empresa_activa.nombre }}{% else %}todas las empresas permitidas{% endif %}</strong> · <a class="text-blue-700 underline" href="{% url 'sucursales:empresas' %}">Cambiar empresa</a></p>
+
+            <p class="mt-2 text-xs text-gray-600">Cobertura = existencia actual ÷ consumo diario promedio de las últimas cuatro semanas completas.</p>
+
+            {% for tabla in tablas_compra %}
+                <div class="mt-5">
+                    <h3 class="mb-2 font-semibold text-gray-800">{{ tabla.empresa.nombre }}</h3>
+                    <div class="overflow-x-auto rounded-lg border border-gray-200">
+                        <table class="min-w-full divide-y divide-gray-200 text-sm">
+                            <thead class="bg-gray-50 text-gray-700">
+                                <tr>
+                                    <th scope="col" class="px-4 py-3 text-left font-semibold">Insumo</th>
+                                    <th scope="col" class="px-4 py-3 text-left font-semibold">Estado</th>
+                                    {% for sucursal in tabla.sucursales %}
+                                        <th scope="col" class="px-4 py-3 text-center font-semibold">{{ sucursal.nombre }}<span class="block text-xs font-normal">Cobertura · consumo diario</span></th>
+                                    {% endfor %}
+                                    <th scope="col" class="px-4 py-3 text-left font-semibold">Compra central</th>
+                                    <th scope="col" class="px-4 py-3 text-left font-semibold">Proveedor</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-200 bg-white">
+                                {% for item in tabla.filas %}
+                                    <tr>
+                                        <th scope="row" class="px-4 py-3 text-left font-medium text-gray-900">{{ item.variante.producto.nombre }} · {{ item.variante.nombre }}</th>
+                                        {% if item.motivo_revision %}
+                                            <td data-semaforo="ambar" class="px-4 py-3"><span class="inline-flex items-center gap-2 font-medium text-amber-800"><span aria-hidden="true" class="h-3 w-3 rounded-full bg-amber-500"></span>Revisar</span></td>
+                                        {% elif item.pedir_hoy %}
+                                            <td data-semaforo="rojo" class="px-4 py-3"><span class="inline-flex items-center gap-2 font-medium text-red-800"><span aria-hidden="true" class="h-3 w-3 rounded-full bg-red-500"></span>Pedir hoy</span></td>
+                                        {% else %}
+                                            <td data-semaforo="verde" class="px-4 py-3"><span class="inline-flex items-center gap-2 font-medium text-green-800"><span aria-hidden="true" class="h-3 w-3 rounded-full bg-green-500"></span>Suficiente</span></td>
+                                        {% endif %}
+                                        {% for fila in item.celdas %}
+                                            <td class="px-4 py-3 text-center">
+                                                {% if not fila or fila.motivo_revision or fila.dias_cobertura is None %}
+                                                    <span class="font-medium text-gray-700">Sin dato</span>
+                                                    {% if fila and fila.motivo_revision %}<span class="mt-1 block text-xs text-gray-600">{{ fila.motivo_revision }}</span>{% endif %}
+                                                {% else %}
+                                                    <span class="font-medium text-gray-800">{{ fila.dias_cobertura|floatformat:1 }} días</span>
+                                                {% endif %}
+                                                {% if fila and fila.promedio_diario is not None %}
+                                                    <span class="mt-1 block text-xs text-gray-600">Promedio: {{ fila.promedio_diario|floatformat:"-4" }} {{ item.variante.unidad_medida|upper }}/día</span>
+                                                {% endif %}
+                                            </td>
+                                        {% endfor %}
+                                        <td class="px-4 py-3">
+                                            {% if item.motivo_revision %}
+                                                <span class="font-medium text-amber-800">Pendiente de revisión</span>
+                                                <span class="mt-1 block text-xs text-amber-800">{{ item.motivo_revision }}</span>
+                                            {% elif item.pedir_hoy %}
+                                                <strong class="text-red-800">Pedir {{ item.cantidad_presentaciones }} {{ item.nombre_presentacion }}{{ item.cantidad_presentaciones|pluralize }}</strong>
+                                                <span class="block text-xs text-gray-600">{{ item.presentacion_compra|floatformat:"-4" }} {{ item.variante.unidad_medida|upper }} cada una · {{ item.cantidad_sugerida|floatformat:"-4" }} {{ item.variante.unidad_medida|upper }} en total</span>
+                                            {% else %}
+                                                <span class="text-green-800">Aún no es necesario pedir</span>
+                                            {% endif %}
+                                        </td>
+                                        <td class="px-4 py-3 text-gray-700">
+                                            {% if item.proveedor %}{{ item.proveedor.nombre }}{% if item.proveedor.telefono %}<span class="block text-xs">{{ item.proveedor.telefono }}</span>{% endif %}{% else %}—{% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            {% empty %}
+                <p class="mt-3 text-sm text-gray-600">No hay insumos configurados para recomendación en esta empresa.</p>
+            {% endfor %}
+
+            <div class="mt-4 flex flex-wrap gap-4 text-sm">
+                <a class="text-blue-700 underline" href="{% url 'inventario:revisar_inventario' %}">Verificar existencias</a>
+                <a class="text-blue-700 underline" href="{% url 'inventario:recepcion_list' %}">Registrar recepción</a>
+                {% if puede_ajustar_inventario %}
+                    <a class="text-blue-700 underline" href="{% url 'inventario:pos_movimiento_create' %}">Registrar ajuste</a>
+                {% endif %}
+                {% if puede_registrar_cuenta %}
+                    <a class="text-blue-700 underline" href="{% url 'compras:cuenta_create' %}">Registrar cuenta por pagar</a>
+                {% endif %}
+            </div>
+        </section>
+</div>
+{% endblock %}

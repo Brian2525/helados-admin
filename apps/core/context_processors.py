@@ -48,6 +48,15 @@ def sidebar_menu(request):
             "url": reverse("dashboard:home"),
         })
 
+    if request.user.is_superuser or getattr(perfil, "administracion", False):
+        menu.append({
+            "titulo": "Compras",
+            "submenu": [{
+                "titulo": "Qué pedir hoy",
+                "url": reverse("compras:recomendaciones"),
+            }],
+        })
+
     # ============================
     # Finanzas
     # ============================
