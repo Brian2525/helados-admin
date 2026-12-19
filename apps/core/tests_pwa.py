@@ -50,6 +50,9 @@ class InstalacionTests(TestCase):
                 self.client.logout()
 
     def verificar_metadatos(self, respuesta):
-        self.assertContains(respuesta, 'rel="manifest" href="/static/core/pwa/manifest.webmanifest"', count=1)
+        manifiesto = (reverse("ventas:pos_manifest")
+            if respuesta.wsgi_request.path == reverse("ventas:pos_nueva_venta")
+            else "/static/core/pwa/manifest.webmanifest")
+        self.assertContains(respuesta, f'rel="manifest" href="{manifiesto}"', count=1)
         self.assertContains(respuesta, 'rel="apple-touch-icon"')
         self.assertContains(respuesta, 'name="apple-mobile-web-app-capable" content="yes"')

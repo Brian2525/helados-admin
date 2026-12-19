@@ -26,6 +26,9 @@ from .views import (
     POSResumenDiaView,
     CierreCajaView,
     POSCalcularPromocionesView,
+    pos_service_worker,
+    POSManifestView,
+    POSSincronizarVentaView,
 
     #Reportes
     ReporteCierreDiarioView,
@@ -63,6 +66,9 @@ urlpatterns = [
 
     #POS 
     path("pos/", POSNuevaVentaView.as_view(), name="pos_nueva_venta"),
+    path("pos/offline-sw.js", pos_service_worker, name="pos_offline_sw"),
+    path("pos/manifest.webmanifest", POSManifestView.as_view(), name="pos_manifest"),
+    path("pos/sincronizar/", POSSincronizarVentaView.as_view(), name="pos_sincronizar"),
     path("pos/cobro/", POSCobroView.as_view(), name="pos_cobro"),
     path("pos/exito/<int:venta_id>/", POSVentaExitosaView.as_view(), name="pos_exito"),
     path("pos/transacciones/",POSTransaccionesView.as_view(),name="pos_transacciones"),

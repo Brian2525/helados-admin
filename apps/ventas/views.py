@@ -18,10 +18,12 @@ from django.views import View
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.db import transaction
+from django.db import IntegrityError
 from django.db.models import Prefetch
 from django.core.exceptions import ValidationError
-from datetime import date
+from datetime import date, timedelta
 from django.http import JsonResponse
+from django.http import HttpResponse
 from django.core.exceptions import PermissionDenied
 from apps.ventas.services_anulacion import (
     anular_venta,
@@ -44,6 +46,8 @@ from .services_cortes import (
     verificar_corte_automatico, usuario_puede_verificar_corte,
 )
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from uuid import UUID
 from apps.inventario.models import VarianteProducto, Producto, InventarioDiario, VarianteModificador
 from apps.inventario.presentacion import formatear_existencia
 from apps.inventario.services import existencias_actuales_por_variante
@@ -58,6 +62,10 @@ from apps.inventario.services_modificadores import (
 from apps.ventas.models import VentaDetalleModificador
 
 from decimal import InvalidOperation, ROUND_HALF_UP
+from django.contrib.staticfiles import finders
+from django.templatetags.static import static
+from django.urls import reverse
+from apps.promociones.models import Promocion
 
 
 
@@ -730,7 +738,7 @@ class POSCalculoMixin:
 
         resultado_promociones = calcular_promociones_carrito(
             cantidades_carrito=cantidades_carrito,
-            fecha=timezone.localdate(),
+            fecha=pos_data.get("fecha") or timezone.localdate(),
             sucursal=sucursal,
         )
 
@@ -962,6 +970,43 @@ class POSNuevaVentaView(
         productos = list(self.get_productos())
         existencias = existencias_actuales_por_variante(request.sucursal_activa)
         catalogo = self.construir_catalogo_pos(productos, existencias)
+        promociones_pos = []
+        for promo in Promocion.objects.filter(activa=True).prefetch_related(
+            "detalles__variantes_elegibles", "detalles__sucursales",
+            "detalles__producto__variantes_producto",
+        ).order_by("id"):
+            detalles = []
+            for detalle in promo.detalles.all():
+                if not detalle.producto:
+                    continue
+                sucursales = [s.pk for s in detalle.sucursales.all()]
+                if (promo.tipo == Promocion.Tipo.COMPRA_LLEVA and sucursales
+                        and request.sucursal_activa.pk not in sucursales):
+                    continue
+                variantes = (
+                    detalle.producto.variantes_producto.all()
+                    if detalle.cualquier_variante else detalle.variantes_elegibles.all()
+                )
+                detalles.append({
+                    "cantidad": detalle.cantidad,
+                    "variantes": [v.pk for v in variantes if v.activo],
+                })
+            if not detalles:
+                continue
+            promociones_pos.append({
+                "nombre": promo.nombre, "tipo": promo.tipo,
+                "fecha_inicio": promo.fecha_inicio.isoformat() if promo.fecha_inicio else None,
+                "fecha_fin": promo.fecha_fin.isoformat() if promo.fecha_fin else None,
+                "dias": [getattr(promo, dia) for dia in (
+                    "lunes", "martes", "miercoles", "jueves", "viernes", "sabado", "domingo",
+                )],
+                "precio_grupo": str(promo.precio_grupo or 0),
+                "descuento_total": str(promo.descuento_total or 0),
+                "descuento_por_unidad": str(promo.descuento_por_unidad or 0),
+                "cantidad_compra": promo.cantidad_compra,
+                "cantidad_lleva": promo.cantidad_lleva,
+                "detalles": detalles,
+            })
         por_preparar = []
         for variante in self.get_variantes().filter(
             producto__controlar_inventario=True,
@@ -991,17 +1036,25 @@ class POSNuevaVentaView(
             else:
                 request.session[clave_aviso] = valor_aviso
 
-        return render(
+        respuesta = render(
             request,
             self.template_name,
             {
                 "tarjetas_pos": [(producto, catalogo[str(producto.pk)]["existencia"]) for producto in productos],
                 "catalogo_pos": catalogo,
+                "promociones_pos": promociones_pos,
+                "pos_usuario_id": request.user.pk,
+                "pos_empresa_id": request.sucursal_activa.empresa_id or "",
+                "pos_manifest_url": reverse("ventas:pos_manifest"),
                 "por_preparar": por_preparar,
                 "sucursal_activa": request.sucursal_activa,
                 "pos_seccion": "venta",
             }
         )
+        respuesta["Cache-Control"] = "private, no-store"
+        return respuesta
+
+
 
     # ==========================================
     # LEER Y VALIDAR CARRITO
@@ -2517,6 +2570,162 @@ class CierreDiarioFlowView(
             sucursal_id=sucursal.id,
             fecha=fecha.isoformat(),
         )
+
+
+def pos_service_worker(request):
+    ruta = finders.find("ventas/pos_offline_sw.js")
+    with open(ruta, encoding="utf-8") as archivo:
+        respuesta = HttpResponse(archivo.read(), content_type="text/javascript")
+    respuesta["Service-Worker-Allowed"] = "/ventas/pos/"
+    respuesta["Cache-Control"] = "no-store"
+    return respuesta
+
+
+class POSManifestView(LoginRequiredMixin, SucursalPermissionMixin, SucursalActivaMixin, View):
+    def get(self, request):
+        clave = f"{request.user.pk}:{request.sucursal_activa.empresa_id or ''}:{request.sucursal_activa.pk}"
+        return JsonResponse({
+            "id": "/ventas/pos/", "name": "Helados POS", "short_name": "Helados POS",
+            "lang": "es-MX", "start_url": reverse("ventas:pos_nueva_venta") + "?offline=" + clave,
+            "scope": "/ventas/pos/", "display": "standalone",
+            "theme_color": "#0f172a", "background_color": "#f1f5f9",
+            "icons": [
+                {"src": static("core/pwa/icon-192.png"), "sizes": "192x192", "type": "image/png"},
+                {"src": static("core/pwa/icon-512.png"), "sizes": "512x512", "type": "image/png"},
+            ],
+        }, content_type="application/manifest+json")
+
+
+class POSSincronizarVentaView(
+    LoginRequiredMixin, SucursalPermissionMixin, SucursalActivaMixin,
+    POSCalculoMixin, View,
+):
+    def post(self, request):
+        try:
+            if len(request.body) > 100_000:
+                raise ValidationError("La venta excede el tamaño permitido.")
+            datos = json.loads(request.body)
+            if not isinstance(datos, dict):
+                raise ValidationError("La venta no tiene un formato válido.")
+            identificador = UUID(str(datos.get("uuid", "")))
+            if str(identificador) != datos.get("uuid"):
+                raise ValidationError("El identificador de la venta no es válido.")
+            sucursal = request.sucursal_activa
+            if (datos.get("sucursal_id") != sucursal.pk or
+                    datos.get("usuario_id") != request.user.pk):
+                raise ValidationError("La sucursal o el vendedor de la venta no coincide con la sesión.")
+            items = datos.get("items")
+            if not isinstance(items, list) or not 0 < len(items) <= 200 or any(
+                not isinstance(item, dict) or type(item.get("variante_id")) is not int or
+                not isinstance(item.get("modificadores_ids"), list)
+                for item in items
+            ):
+                raise ValidationError("El carrito no es válido.")
+            fecha = parse_datetime(datos.get("fecha_hora", ""))
+            if fecha is None or timezone.is_naive(fecha):
+                raise ValidationError("La fecha original de la venta no es válida.")
+            if fecha > timezone.now() + timedelta(minutes=5):
+                raise ValidationError("La fecha de la venta está en el futuro.")
+            metodo = datos.get("metodo_pago")
+            if metodo not in (Venta.MetodoPago.EFECTIVO, Venta.MetodoPago.TARJETA):
+                raise ValidationError("El método de pago no está permitido sin conexión.")
+            existente = Venta.objects.filter(offline_uuid=identificador).first()
+            if existente:
+                return self.responder_existente(existente, datos, request)
+            calculo = self.calcular_totales_pos({
+                "sucursal_id": sucursal.pk, "items": items,
+                "fecha": timezone.localtime(fecha).date(),
+            })
+            for campo in ("subtotal", "descuento", "total"):
+                if Decimal(str(datos.get(campo))) != calculo[campo]:
+                    raise ValidationError("Los importes cambiaron. Revisa esta venta pendiente.")
+            form = POSCobroForm({
+                "forma_pago": metodo, "monto_recibido": datos.get("monto_recibido", "0.00"),
+            }, total=calculo["total"])
+            if not form.is_valid():
+                raise ValidationError("El cobro registrado no es válido.")
+            try:
+                with transaction.atomic():
+                    venta = self.registrar_venta(
+                        request, sucursal, identificador, fecha, calculo,
+                        metodo, form.cleaned_data.get("monto_recibido") or Decimal("0.00"),
+                    )
+            except IntegrityError:
+                existente = Venta.objects.filter(offline_uuid=identificador).first()
+                if existente:
+                    return self.responder_existente(existente, datos, request)
+                raise
+            return JsonResponse({"uuid": str(identificador), "venta_id": venta.pk, "estado": "sincronizada"})
+        except (ValueError, TypeError, UnicodeDecodeError, InvalidOperation, ValidationError) as error:
+            mensaje = " ".join(error.messages) if isinstance(error, ValidationError) else "La venta no es válida."
+            return JsonResponse({"error": mensaje}, status=400)
+        except Http404:
+            return JsonResponse({"error": "Un producto ya no está disponible."}, status=400)
+
+    def responder_existente(self, venta, datos, request):
+        try:
+            recibidos = sorted((
+                item["variante_id"], Decimal(str(item["cantidad"])),
+                tuple(sorted(item.get("modificadores_ids", []))),
+            ) for item in datos.get("items", []))
+            guardados = sorted((
+                detalle.variante_id, detalle.cantidad,
+                tuple(sorted(detalle.modificadores.values_list("modificador_id", flat=True))),
+            ) for detalle in venta.detalles.all())
+            coincide = (
+                venta.usuario_id == request.user.pk and
+                venta.sucursal_id == request.sucursal_activa.pk and
+                venta.total == Decimal(str(datos.get("total"))) and
+                venta.subtotal == Decimal(str(datos.get("subtotal"))) and
+                venta.descuento == Decimal(str(datos.get("descuento"))) and
+                venta.metodo_pago == datos.get("metodo_pago") and
+                venta.monto_recibido == Decimal(str(datos.get("monto_recibido"))) and
+                venta.fecha_hora == parse_datetime(datos.get("fecha_hora", "")) and
+                recibidos == guardados
+            )
+        except (KeyError, TypeError, ValueError, InvalidOperation):
+            coincide = False
+        if not coincide:
+            return JsonResponse({"error": "El identificador ya pertenece a otra venta."}, status=409)
+        return JsonResponse({"uuid": str(venta.offline_uuid), "venta_id": venta.pk, "estado": "sincronizada"})
+
+    def registrar_venta(self, request, sucursal, identificador, fecha, calculo, metodo, recibido):
+        venta = Venta.objects.create(
+            offline_uuid=identificador, sucursal=sucursal, usuario=request.user,
+            fecha_hora=fecha, estado=Venta.EstadoVenta.CONFIRMADA, metodo_pago=metodo,
+            subtotal=Decimal("0.00"), descuento=Decimal("0.00"), total=Decimal("0.00"),
+            efectivo=Decimal("0.00"), tarjeta=Decimal("0.00"),
+            monto_recibido=Decimal("0.00"), cambio=Decimal("0.00"),
+            observaciones=f"Venta POS sin conexión · {metodo}",
+        )
+        for item in calculo["items"]:
+            detalle = VentaDetalle.objects.create(
+                venta=venta, variante=item["variante"],
+                producto_nombre=item["producto_nombre"], variante_nombre=item["variante_nombre"],
+                cantidad=item["cantidad"], precio_unitario=item["precio_unitario"],
+            )
+            for modificador in item["modificadores"]:
+                registro = VentaDetalleModificador(
+                    venta_detalle=detalle, modificador=modificador["modificador"],
+                    nombre=modificador["nombre"], insumo=modificador["insumo"],
+                    cantidad_consumida=modificador["cantidad_consumida"],
+                    precio_extra=modificador["precio_extra"],
+                )
+                registro.full_clean()
+                registro.save()
+        aplicar_promociones_venta(venta)
+        venta.refresh_from_db()
+        if any(getattr(venta, campo) != calculo[campo] for campo in ("subtotal", "descuento", "total")):
+            raise ValidationError("Los importes cambiaron. Revisa esta venta pendiente.")
+        if metodo == Venta.MetodoPago.EFECTIVO:
+            venta.efectivo = venta.total
+            venta.monto_recibido = recibido
+            venta.cambio = recibido - venta.total
+        else:
+            venta.tarjeta = venta.total
+        venta.full_clean(validate_unique=False, validate_constraints=False)
+        venta.save(update_fields=["efectivo", "tarjeta", "monto_recibido", "cambio", "updated_at"])
+        return venta
 
 
 

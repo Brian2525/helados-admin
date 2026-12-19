@@ -19,6 +19,7 @@ from apps.inventario.models import (
 )
 from apps.inventario.services import existencias_actuales_por_variante
 from apps.sucursales.models import Sucursal
+from apps.promociones.models import Promocion, PromocionDetalle
 
 
 class ExistenciasCatalogoPOSTests(TestCase):
@@ -103,6 +104,90 @@ class ExistenciasCatalogoPOSTests(TestCase):
         respuesta = self.client.post(self.url, datos)
         self.assertEqual(respuesta.status_code, 200)
         self.assertEqual(respuesta.json()["total"], "12.00")
+
+    def test_snapshot_pos_incluye_reglas_y_contexto(self):
+        self.activar(self.centro)
+        promocion = Promocion.objects.create(
+            nombre="Dos conos", tipo=Promocion.Tipo.PRECIO_GRUPO,
+            precio_grupo=Decimal("25.00"),
+        )
+        detalle = PromocionDetalle.objects.create(
+            promocion=promocion, producto=self.cono.producto,
+            cualquier_variante=True, cantidad=2,
+        )
+        detalle.sucursales.add(self.centro)
+        respuesta = self.client.get(self.url)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, f'action="{self.url}" id="venta-form"')
+        self.assertContains(respuesta, 'id="catalogo-pos"')
+        self.assertContains(respuesta, 'id="promociones-pos"')
+        self.assertEqual(respuesta.context["pos_usuario_id"], self.usuario.pk)
+        self.assertEqual(respuesta.context["pos_empresa_id"], self.centro.empresa_id or "")
+        self.assertEqual(respuesta.context["promociones_pos"][0]["detalles"][0]["variantes"], [self.cono.pk])
+        self.assertEqual(respuesta.context["promociones_pos"][0]["precio_grupo"], "25.00")
+
+    def test_service_worker_solo_expone_script_estatico(self):
+        respuesta = self.client.get(reverse("ventas:pos_offline_sw"))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta["Service-Worker-Allowed"], "/ventas/pos/")
+        self.assertContains(respuesta, 'request.mode === "navigate"')
+
+    def test_manifest_pos_inicia_en_contexto_autorizado(self):
+        self.activar(self.centro)
+        respuesta = self.client.get(reverse("ventas:pos_manifest"))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.json()["start_url"],
+            self.url + f"?offline={self.usuario.pk}:{self.centro.empresa_id or ''}:{self.centro.pk}")
+        self.assertEqual(respuesta.json()["scope"], "/ventas/pos/")
+        self.assertContains(self.client.get(self.url),
+            f'href="{reverse("ventas:pos_manifest")}"')
+
+    def test_promocion_compra_lleva_no_se_exporta_a_otra_sucursal(self):
+        promocion = Promocion.objects.create(
+            nombre="Solo centro", tipo=Promocion.Tipo.COMPRA_LLEVA,
+            cantidad_compra=2, cantidad_lleva=3,
+        )
+        detalle = PromocionDetalle.objects.create(
+            promocion=promocion, producto=self.cono.producto,
+            cualquier_variante=True,
+        )
+        detalle.sucursales.add(self.centro)
+        self.activar(self.norte)
+        promociones = self.client.get(self.url).context["promociones_pos"]
+        self.assertEqual(promociones, [])
+
+    def test_casos_de_totales_coinciden_con_calculo_local(self):
+        self.activar(self.centro)
+        config = VarianteModificador.objects.get(
+            variante=self.cono, modificador__nombre="Sin extra",
+        )
+        config.precio_extra = Decimal("2.50")
+        config.save(update_fields=["precio_extra"])
+        datos = {"accion": "calcular", "items_json": json.dumps([{
+            "variante_id": self.cono.pk, "cantidad": 3,
+            "modificadores_ids": [config.modificador_id],
+        }])}
+        base = self.client.post(self.url, datos).json()
+        self.assertEqual((base["subtotal"], base["total"]), ("52.50", "52.50"))
+        promocion = Promocion.objects.create(
+            nombre="3x2", tipo=Promocion.Tipo.COMPRA_LLEVA,
+            cantidad_compra=2, cantidad_lleva=3,
+        )
+        PromocionDetalle.objects.create(
+            promocion=promocion, producto=self.cono.producto,
+            cualquier_variante=True,
+        )
+        self.assertEqual(self.client.post(self.url, datos).json()["total"], "37.50")
+        promocion.delete()
+        promocion = Promocion.objects.create(
+            nombre="2 por 25", tipo=Promocion.Tipo.PRECIO_GRUPO,
+            precio_grupo=Decimal("25.00"),
+        )
+        PromocionDetalle.objects.create(
+            promocion=promocion, producto=self.cono.producto,
+            cualquier_variante=True, cantidad=2,
+        )
+        self.assertEqual(self.client.post(self.url, datos).json()["total"], "47.50")
 
     def test_aviso_agrupa_variantes_bajo_minimo_y_respeta_sucursal(self):
         VarianteProducto.objects.filter(pk=self.oreo.pk).update(stock_minimo_preparacion=5)

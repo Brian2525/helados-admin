@@ -35,6 +35,8 @@ class Venta(models.Model):
         related_name="ventas"
     )
 
+    offline_uuid = models.UUIDField(null=True, blank=True, unique=True, editable=False)
+
     corte_caja = models.ForeignKey(
         "CorteCaja", on_delete=models.PROTECT, null=True, blank=True,
         related_name="ventas",

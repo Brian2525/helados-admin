@@ -1,5 +1,5 @@
 {% load static %}
-<link rel="manifest" href="{% static 'core/pwa/manifest.webmanifest' %}">
+<link rel="manifest" href="{% if pos_manifest_url %}{{ pos_manifest_url }}{% else %}{% static 'core/pwa/manifest.webmanifest' %}{% endif %}">
 <link rel="apple-touch-icon" sizes="180x180" href="{% static 'core/pwa/apple-touch-icon.png' %}">
 <meta name="theme-color" content="#0f172a">
 <meta name="mobile-web-app-capable" content="yes">

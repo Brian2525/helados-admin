@@ -1,0 +1,35 @@
+{% load static %}
+{{ request.user.pk|json_script:"cierre-usuario-pos" }}
+{{ request.sucursal_activa.pk|json_script:"cierre-sucursal-pos" }}
+{{ request.sucursal_activa.empresa_id|json_script:"cierre-empresa-pos" }}
+<script src="{% static 'ventas/pos_offline.js' %}?v=4"></script>
+<script>
+(async function () {
+    const aviso = document.createElement("p");
+    aviso.className = "m-4 rounded-lg bg-amber-100 p-4 font-semibold text-amber-900";
+    aviso.setAttribute("role", "alert");
+    aviso.textContent = "Comprobando ventas pendientes de sincronizar…";
+    document.querySelector("main section")?.prepend(aviso);
+    const formularios = [...document.querySelectorAll("main section form")];
+    let bloqueado = true;
+    document.addEventListener("submit", event => {
+        if (bloqueado && formularios.includes(event.target)) event.preventDefault();
+    }, true);
+    try {
+        const usuario = JSON.parse(document.getElementById("cierre-usuario-pos").textContent);
+        const empresa = JSON.parse(document.getElementById("cierre-empresa-pos").textContent);
+        const sucursal = JSON.parse(document.getElementById("cierre-sucursal-pos").textContent);
+        const clave = [usuario, empresa, sucursal].join(":");
+        const ventas = await window.posOffline.ventasPendientes(clave);
+        bloqueado = ventas.length > 0;
+        if (bloqueado) {
+            aviso.innerHTML = `Hay ${ventas.length} venta(s) local(es) pendiente(s). <a class="underline" href="{% url 'ventas:pos_nueva_venta' %}">Vuelve al POS para sincronizarlas</a> antes del cierre.`;
+            formularios.forEach(form => form.querySelectorAll('button[type="submit"]').forEach(button => button.disabled = true));
+        } else {
+            aviso.remove();
+        }
+    } catch (_) {
+        aviso.textContent = "No se pudo comprobar si hay ventas locales pendientes. Vuelve al POS antes de cerrar.";
+    }
+})();
+</script>
