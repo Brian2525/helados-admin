@@ -4,11 +4,13 @@ from unittest.mock import patch
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.compras.models import ConfiguracionCompraInsumo, Proveedor
 from apps.inventario.models import MovimientoInventario, Producto, VarianteProducto
 from apps.sucursales.models import Empresa, Sucursal
 from apps.usuarios.models import PerfilUsuario
+from apps.ventas.models import Venta
 
 
 class RecomendacionesDashboardTests(TestCase):
@@ -153,3 +155,91 @@ class RecomendacionesDashboardTests(TestCase):
         self.assertContains(respuesta, "No hay insumos configurados para recomendación en esta empresa")
         self.assertContains(respuesta, reverse("sucursales:empresas"))
         self.assertNotContains(respuesta, "DEMO Base de helado")
+
+
+class VentasHoyTests(TestCase):
+    def setUp(self):
+        self.admin = User.objects.create_user(username="admin_hoy")
+        PerfilUsuario.objects.create(usuario=self.admin, administracion=True)
+        self.empresa = Empresa.objects.create(nombre="Empresa hoy", propietario=self.admin)
+        self.centro = Sucursal.objects.create(nombre="Centro", empresa=self.empresa)
+        self.norte = Sucursal.objects.create(nombre="Norte", empresa=self.empresa)
+        self.otra_empresa = Empresa.objects.create(
+            nombre="Otra empresa", propietario=User.objects.create_user(username="dueno_ajeno_hoy")
+        )
+        self.ajena = Sucursal.objects.create(nombre="Ajena", empresa=self.otra_empresa)
+        self.url = reverse("dashboard:hoy")
+
+    def venta(self, sucursal, total, *, descuento="0.00", metodo="efectivo", estado="confirmada", fecha=None):
+        importe = Decimal(total)
+        return Venta.objects.create(
+            sucursal=sucursal, usuario=self.admin, fecha_hora=fecha or timezone.now(),
+            metodo_pago=metodo, estado=estado, subtotal=importe + Decimal(descuento),
+            descuento=Decimal(descuento), total=importe,
+            efectivo=importe if metodo == "efectivo" else Decimal("0.00"),
+            tarjeta=importe if metodo == "tarjeta" else Decimal("0.00"),
+        )
+
+    def test_permiso_y_sucursal_ajena(self):
+        self.assertEqual(self.client.get(self.url).status_code, 302)
+        usuario = User.objects.create_user(username="sin_admin_hoy")
+        PerfilUsuario.objects.create(usuario=usuario, administracion=False)
+        self.client.force_login(usuario)
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.get(self.url, {"sucursal": self.ajena.pk}).status_code, 400)
+        self.assertEqual(self.client.get(self.url, {"sucursal": "abc"}).status_code, 400)
+
+    def test_totales_filtros_y_ceros(self):
+        self.client.force_login(self.admin)
+        self.venta(self.centro, "80.00", descuento="20.00")
+        self.venta(self.centro, "20.00", metodo="tarjeta")
+        self.venta(self.norte, "30.00", metodo="otro")
+        self.venta(self.centro, "100.00", estado="anulada")
+        self.venta(self.ajena, "500.00")
+        respuesta = self.client.get(self.url)
+        self.assertEqual(respuesta.context["resumen"]["total"], Decimal("130.00"))
+        self.assertEqual(respuesta.context["resumen"]["tickets"], 3)
+        self.assertEqual(respuesta.context["resumen"]["descuentos"], Decimal("20.00"))
+        self.assertEqual(respuesta.context["resumen"]["otros"], Decimal("30.00"))
+        self.assertEqual([x["sucursal"] for x in respuesta.context["sucursales_hoy"]], [self.centro, self.norte])
+        filtrada = self.client.get(self.url, {"sucursal": self.norte.pk, "fragmento": 1})
+        self.assertEqual(filtrada.context["resumen"]["total"], Decimal("30.00"))
+        self.assertEqual(filtrada.context["resumen"]["tickets"], 1)
+        self.assertContains(filtrada, "Centro")
+        self.assertContains(filtrada, f'<option value="{self.norte.pk}" selected>')
+        self.venta(self.centro, "10.00", estado="anulada")
+        vacia = self.client.get(self.url, {"sucursal": self.norte.pk})
+        self.assertEqual(vacia.status_code, 200)
+
+    def test_sin_ventas_y_empresa_activa(self):
+        self.client.force_login(self.admin)
+        respuesta = self.client.get(self.url)
+        self.assertEqual(respuesta.context["resumen"]["promedio"], Decimal("0.00"))
+        self.assertEqual(len(respuesta.context["sucursales_hoy"]), 2)
+        self.assertContains(respuesta, 'id="sucursal"')
+        self.assertContains(respuesta, 'id="chat" type="button" disabled')
+        html = respuesta.content.decode()
+        self.assertLess(html.index('id="refresh"'), html.index('id="sucursal"'))
+        self.assertLess(html.index('id="sucursal"'), html.index('class="grid"'))
+        self.assertContains(respuesta, '>Aurora</button>')
+        sesion = self.client.session
+        sesion["empresa_activa_id"] = self.otra_empresa.pk
+        sesion.save()
+        respuesta = self.client.get(self.url)
+        self.assertEqual(respuesta.context["sucursales_hoy"], [])
+
+    def test_inicio_movil_administrativo_y_dashboard_directo(self):
+        self.client.force_login(self.admin)
+        agente = {"HTTP_USER_AGENT": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)"}
+        self.assertRedirects(self.client.get(reverse("inicio"), **agente), self.url, fetch_redirect_response=False)
+        self.assertRedirects(self.client.get(reverse("dashboard:home"), **agente), self.url, fetch_redirect_response=False)
+        self.assertEqual(self.client.get(self.url, **agente).status_code, 200)
+        self.assertRedirects(self.client.get(reverse("inicio")), reverse("dashboard:home"), fetch_redirect_response=False)
+
+    def test_inicio_movil_no_redirige_a_usuario_sin_administracion(self):
+        usuario = User.objects.create_user(username="vendedor_movil")
+        PerfilUsuario.objects.create(usuario=usuario, ventas=True)
+        self.client.force_login(usuario)
+        respuesta = self.client.get(reverse("inicio"), HTTP_USER_AGENT="Mozilla/5.0 (Linux; Android 14; Mobile)")
+        self.assertRedirects(respuesta, reverse("ventas:pos_nueva_venta"), fetch_redirect_response=False)

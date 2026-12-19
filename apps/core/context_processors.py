@@ -50,6 +50,11 @@ def sidebar_menu(request):
 
     if request.user.is_superuser or getattr(perfil, "administracion", False):
         menu.append({
+            "titulo": "Ventas de hoy",
+            "icono": "📈",
+            "url": reverse("dashboard:hoy"),
+        })
+        menu.append({
             "titulo": "Compras",
             "submenu": [{
                 "titulo": "Qué pedir hoy",

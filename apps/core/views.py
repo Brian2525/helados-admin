@@ -4,6 +4,7 @@ from django.shortcuts import redirect
 from django.http import FileResponse, Http404
 from django.core.exceptions import PermissionDenied
 from .capacitacion import guias_disponibles, perfiles_capacitacion
+from .mobile import es_navegador_movil
 
 
 @login_required
@@ -11,10 +12,12 @@ def inicio(request):
 
     user = request.user
 
+    perfil = getattr(user, "perfil", None)
+    if es_navegador_movil(request) and (user.is_superuser or getattr(perfil, "administracion", False)):
+        return redirect("dashboard:hoy")
+
     if user.is_superuser:
         return redirect("dashboard:home")
-
-    perfil = getattr(user, "perfil", None)
 
     if getattr(perfil, "administracion", False):
         return redirect(

@@ -1,0 +1,19 @@
+<div class="branch-filter">
+  <label for="sucursal">Sucursal</label>
+  <select id="sucursal" name="sucursal" aria-label="Filtrar por sucursal">
+    <option value="" {% if not seleccion %}selected{% endif %}>Todas las sucursales</option>
+    {% for item in sucursales_hoy %}
+    <option value="{{ item.sucursal.pk }}" {% if seleccion == item.sucursal.pk|stringformat:'s' %}selected{% endif %}>{{ item.sucursal.nombre }}</option>
+    {% endfor %}
+  </select>
+</div>
+<div class="grid">
+  <section class="card main"><span>Total neto</span><strong class="money">${{ resumen.total|floatformat:2 }}</strong></section>
+  <section class="card"><span>Tickets</span><strong>{{ resumen.tickets }}</strong></section>
+  <section class="card"><span>Ticket promedio</span><strong class="money">${{ resumen.promedio|floatformat:2 }}</strong></section>
+  <section class="card"><span>Descuentos</span><strong class="money">${{ resumen.descuentos|floatformat:2 }}</strong></section>
+  <section class="card"><span>Efectivo</span><strong class="money">${{ resumen.efectivo|floatformat:2 }}</strong></section>
+  <section class="card"><span>Tarjeta</span><strong class="money">${{ resumen.tarjeta|floatformat:2 }}</strong></section>
+  <section class="card"><span>Otros</span><strong class="money">${{ resumen.otros|floatformat:2 }}</strong></section>
+</div>
+<p class="updated">Última actualización: <time datetime="{{ actualizado|date:'c' }}">{{ actualizado|date:'d/m/Y H:i:s' }}</time></p>
