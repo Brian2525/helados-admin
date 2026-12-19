@@ -31,11 +31,15 @@ class CapacitacionTests(TestCase):
         sesion = self.client.session
         sesion["sucursal_activa_id"] = sucursal.pk
         sesion.save()
-        self.assertContains(self.client.get(reverse("ventas:pos_nueva_venta")), 'href="/capacitacion/"')
+        self.assertNotContains(self.client.get(reverse("ventas:pos_nueva_venta")), 'href="/capacitacion/"')
+        mas = self.client.get(reverse("ventas:pos_mas"))
+        self.assertContains(mas, 'href="/capacitacion/"')
+        html = mas.content.decode()
+        self.assertGreater(html.index("Capacitación"), html.index("Sucursal y usuario"))
         respuesta = self.client.get(self.url)
         self.assertContains(respuesta, "Software: registrar ventas, cobrar y hacer el cierre")
         self.assertContains(respuesta, "Regresar al POS")
-        self.assertContains(respuesta, 'href="/capacitacion/"')
+        self.assertNotContains(respuesta, 'href="/capacitacion/"')
         self.assertContains(respuesta, reverse("capacitacion_guia", args=["software"]))
         self.assertContains(respuesta, "<iframe")
         self.assertRedirects(self.client.get(reverse("inicio")), reverse("ventas:pos_nueva_venta"), fetch_redirect_response=False)

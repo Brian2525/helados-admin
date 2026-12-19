@@ -35,6 +35,7 @@ from decimal import Decimal, InvalidOperation
 from apps.sucursales.models import Sucursal
 from django.contrib.auth.mixins import LoginRequiredMixin
 from apps.core.mixins import SucursalQuerysetMixin, SucursalFormMixin,ModulePermissionMixin, SucursalPermissionMixin, SucursalActivaMixin
+from apps.core.capacitacion import perfiles_capacitacion
 from .services import construir_resumen_semanal
 from .models import Venta, VentaDetalle, CierreDiario, CorteCaja
 from .services_cortes import (
@@ -1913,6 +1914,7 @@ class POSMasView(LoginRequiredMixin,SucursalActivaMixin,SucursalPermissionMixin,
 
                 "pos_seccion":
                     "mas",
+                "capacitacion_autorizada": bool(perfiles_capacitacion(request.user)),
             }
         )
 

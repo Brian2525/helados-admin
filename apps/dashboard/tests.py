@@ -237,6 +237,14 @@ class VentasHoyTests(TestCase):
         self.assertEqual(self.client.get(self.url, **agente).status_code, 200)
         self.assertRedirects(self.client.get(reverse("inicio")), reverse("dashboard:home"), fetch_redirect_response=False)
 
+    def test_menu_web_no_incluye_ventas_hoy_ni_capacitacion(self):
+        self.client.force_login(self.admin)
+        respuesta = self.client.get(reverse("dashboard:home"))
+        enlaces = [item.get("url") for item in respuesta.context["sidebar_menu"]]
+        self.assertNotIn(self.url, enlaces)
+        self.assertNotIn(reverse("capacitacion"), enlaces)
+        self.assertNotContains(respuesta, 'href="/capacitacion/"')
+
     def test_inicio_movil_no_redirige_a_usuario_sin_administracion(self):
         usuario = User.objects.create_user(username="vendedor_movil")
         PerfilUsuario.objects.create(usuario=usuario, ventas=True)

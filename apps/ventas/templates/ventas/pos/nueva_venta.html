@@ -680,5 +680,16 @@ document.addEventListener("DOMContentLoaded", function () {
 </script>
 
 <div class="h-24"></div>
+<details id="atajos-pos" class="fixed bottom-24 right-4 z-50">
+    <summary class="flex min-h-12 cursor-pointer list-none items-center rounded-full bg-slate-800 px-5 font-semibold text-white shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-800 [&::-webkit-details-marker]:hidden">Atajos</summary>
+    <nav aria-label="Atajos de venta" class="absolute bottom-16 right-0 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
+        <a class="flex items-center gap-3 rounded-lg px-3 py-3 hover:bg-slate-100" href="{% url 'inventario:recepcion_list' %}"><span aria-hidden="true">📦</span><span>Agregar mercancía</span></a>
+        <a class="flex items-center gap-3 rounded-lg px-3 py-3 hover:bg-slate-100" href="{% url 'ventas:cierre_diario_flow' %}"><span aria-hidden="true">📋</span><span>Cierre diario</span></a>
+        <a class="flex items-center gap-3 rounded-lg px-3 py-3 hover:bg-slate-100" href="{% url 'gastos:caja_chica' %}"><span aria-hidden="true">💰</span><span>Caja chica</span></a>
+        <button type="button" onclick="document.getElementById('atajos-pos').open = false; abrirFeedback()" class="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left hover:bg-slate-100"><span aria-hidden="true">🐛</span><span>Reportar problema</span></button>
+    </nav>
+</details>
+{% include "feedback/modal.html" %}
+<script>{% include "feedback/feedback_modal.js" %}</script>
 {% include "ventas/pos/_nav_pos.html" %}
 {% endblock %}

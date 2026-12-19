@@ -30,7 +30,13 @@ class ReporteProblemaPOSTests(TestCase):
         self.assertNotIn("captura", FeedbackForm().fields)
         self.assertTrue(Feedback._meta.get_field("captura").blank)
         self.assertTrue(Feedback._meta.get_field("captura").null)
-        self.assertNotContains(self.client.get(reverse("ventas:pos_nueva_venta")), "Reportar problema")
+        nueva_venta = self.client.get(reverse("ventas:pos_nueva_venta"))
+        self.assertContains(nueva_venta, 'id="atajos-pos"')
+        self.assertContains(nueva_venta, "Reportar problema")
+        self.assertContains(nueva_venta, 'id="feedback-form"')
+        self.assertContains(nueva_venta, reverse("inventario:recepcion_list"))
+        self.assertContains(nueva_venta, reverse("ventas:cierre_diario_flow"))
+        self.assertContains(nueva_venta, reverse("gastos:caja_chica"))
 
     def test_envio_crea_reporte_y_error_permite_reintentar(self):
         url = reverse("feedback:crear")
