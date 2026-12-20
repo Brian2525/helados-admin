@@ -1,3 +1,4 @@
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -7,10 +8,17 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.compras.models import ConfiguracionCompraInsumo, Proveedor
-from apps.inventario.models import MovimientoInventario, Producto, VarianteProducto
+from apps.inventario.models import (
+    GrupoModificador,
+    Modificador,
+    MovimientoInventario,
+    Producto,
+    VarianteProducto,
+)
 from apps.sucursales.models import Empresa, Sucursal
 from apps.usuarios.models import PerfilUsuario
-from apps.ventas.models import Venta
+from apps.ventas.models import CorteCaja, Venta, VentaDetalle, VentaDetalleModificador
+from apps.ventas.services import calcular_totales_pos, reporte_ventas_periodo
 
 
 class RecomendacionesDashboardTests(TestCase):
@@ -251,3 +259,267 @@ class VentasHoyTests(TestCase):
         self.client.force_login(usuario)
         respuesta = self.client.get(reverse("inicio"), HTTP_USER_AGENT="Mozilla/5.0 (Linux; Android 14; Mobile)")
         self.assertRedirects(respuesta, reverse("ventas:pos_nueva_venta"), fetch_redirect_response=False)
+
+    def test_menu_inferior_navegacion_y_opcion_activa(self):
+        self.client.force_login(self.admin)
+        esperados = [
+            ("", "resumen", "Resumen"),
+            ("resumen", "resumen", "Resumen"),
+            ("sucursales", "sucursales", "Sucursales"),
+            ("transacciones", "transacciones", "Transacciones"),
+            ("invalida", "resumen", "Resumen"),
+        ]
+        for parametro, seccion_esperada, etiqueta_activa in esperados:
+            params = {"seccion": parametro} if parametro else {}
+            respuesta = self.client.get(self.url, params)
+            self.assertEqual(respuesta.status_code, 200)
+            self.assertEqual(respuesta.context["seccion"], seccion_esperada)
+            html = respuesta.content.decode()
+            nav = html.split('class="bottom-nav"', 1)[1].split("</nav>", 1)[0]
+            self.assertIn(">Resumen</a>", nav)
+            self.assertIn(">Sucursales</a>", nav)
+            self.assertIn(">Transacciones</a>", nav)
+            self.assertEqual(nav.count('aria-current="page"'), 1)
+            self.assertIn(f'class="active" aria-current="page">{etiqueta_activa}</a>', nav)
+
+    def test_sucursales_productos_vendidos_dropdown_filtro_y_sin_montos(self):
+        self.client.force_login(self.admin)
+        ahora = timezone.now()
+        ayer = ahora - timedelta(days=1)
+
+        cono = Producto.objects.create(nombre="Cono", tipo="producto")
+        cono_vainilla = VarianteProducto.objects.create(producto=cono, nombre="Vainilla")
+        cono_choco = VarianteProducto.objects.create(producto=cono, nombre="Chocolate")
+        sundae = Producto.objects.create(nombre="Vaso sundae", tipo="producto")
+        sundae_fresa = VarianteProducto.objects.create(producto=sundae, nombre="Fresa")
+        topping = Producto.objects.create(nombre="Topping", tipo="producto")
+        oreo = VarianteProducto.objects.create(producto=topping, nombre="Oreo")
+        grupo = GrupoModificador.objects.create(nombre="Toppings")
+        mod_oreo = Modificador.objects.create(grupo=grupo, nombre="Oreo", insumo=oreo)
+
+        v_centro = self.venta(self.centro, "180.00", metodo="efectivo", fecha=ahora)
+        d_cono_v = VentaDetalle.objects.create(
+            venta=v_centro, variante=cono_vainilla,
+            producto_nombre="Cono", variante_nombre="Vainilla",
+            cantidad=Decimal("14"), precio_unitario=Decimal("10.00"),
+        )
+        VentaDetalle.objects.create(
+            venta=v_centro, variante=cono_choco,
+            producto_nombre="Cono", variante_nombre="Chocolate",
+            cantidad=Decimal("4"), precio_unitario=Decimal("10.00"),
+        )
+        VentaDetalle.objects.create(
+            venta=v_centro, variante=oreo,
+            producto_nombre="Topping", variante_nombre="Oreo",
+            cantidad=Decimal("2"), precio_unitario=Decimal("5.00"),
+        )
+        VentaDetalleModificador.objects.create(
+            venta_detalle=d_cono_v, modificador=mod_oreo, nombre="Oreo",
+            insumo=oreo, cantidad_consumida=Decimal("3"), precio_extra=Decimal("5.00"),
+        )
+
+        v_norte = self.venta(self.norte, "160.00", metodo="tarjeta", fecha=ahora)
+        VentaDetalle.objects.create(
+            venta=v_norte, variante=cono_vainilla,
+            producto_nombre="Cono", variante_nombre="Vainilla",
+            cantidad=Decimal("6"), precio_unitario=Decimal("10.00"),
+        )
+        VentaDetalle.objects.create(
+            venta=v_norte, variante=sundae_fresa,
+            producto_nombre="Vaso sundae", variante_nombre="Fresa",
+            cantidad=Decimal("10"), precio_unitario=Decimal("10.00"),
+        )
+
+        v_anulada = self.venta(self.centro, "999.00", estado="anulada", fecha=ahora)
+        VentaDetalle.objects.create(
+            venta=v_anulada, variante=cono_vainilla,
+            producto_nombre="Cono", variante_nombre="Vainilla",
+            cantidad=Decimal("50"), precio_unitario=Decimal("10.00"),
+        )
+        v_ayer = self.venta(self.centro, "200.00", fecha=ayer)
+        VentaDetalle.objects.create(
+            venta=v_ayer, variante=cono_vainilla,
+            producto_nombre="Cono", variante_nombre="Vainilla",
+            cantidad=Decimal("20"), precio_unitario=Decimal("10.00"),
+        )
+        v_ajena = self.venta(self.ajena, "500.00", fecha=ahora)
+        VentaDetalle.objects.create(
+            venta=v_ajena, variante=sundae_fresa,
+            producto_nombre="Vaso sundae", variante_nombre="Fresa",
+            cantidad=Decimal("99"), precio_unitario=Decimal("10.00"),
+        )
+        self.assertFalse(CorteCaja.objects.exists())
+
+        # Coincidencia de importes en Resumen con calcular_totales_pos
+        hoy = timezone.localdate()
+        res_centro = self.client.get(self.url, {"sucursal": self.centro.pk})
+        pos_centro = calcular_totales_pos(self.centro, hoy)
+        self.assertEqual(res_centro.context["resumen"]["total"], pos_centro["total"])
+        self.assertEqual(res_centro.context["resumen"]["efectivo"], pos_centro["efectivo"])
+        self.assertEqual(res_centro.context["resumen"]["tarjeta"], pos_centro["tarjeta"])
+        self.assertEqual(res_centro.context["resumen"]["otros"], pos_centro["otro"])
+
+        # Todas las sucursales en Sucursales: Cono 24, Vaso sundae 10, Topping 5 (2 ind + 3 mod)
+        respuesta = self.client.get(self.url, {"seccion": "sucursales"})
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertNotContains(respuesta, '<body class="private">')
+        self.assertNotContains(respuesta, 'id="privacy"')
+        self.assertNotContains(respuesta, "$")
+        self.assertContains(respuesta, 'id="sucursal"')
+        self.assertContains(respuesta, '<details class="card product-card">')
+        self.assertEqual(respuesta.context["total_unidades"], Decimal("36"))
+        por_nombre = {p["nombre"]: p for p in respuesta.context["productos_hoy"]}
+        self.assertEqual(por_nombre["Cono"]["cantidad"], Decimal("24"))
+        self.assertEqual(por_nombre["Vaso sundae"]["cantidad"], Decimal("10"))
+        self.assertEqual(por_nombre["Topping"]["cantidad"], Decimal("5"))
+        self.assertTrue(por_nombre["Topping"]["es_topping"])
+        self.assertEqual(por_nombre["Topping"]["variantes"][0]["cantidad_independiente"], Decimal("2"))
+        self.assertEqual(por_nombre["Topping"]["variantes"][0]["cantidad_modificador"], Decimal("3"))
+        self.assertContains(respuesta, "Cono")
+        self.assertContains(respuesta, "Vainilla")
+        self.assertContains(respuesta, "Chocolate")
+        self.assertContains(respuesta, "Vaso sundae")
+        self.assertContains(respuesta, "Topping")
+        self.assertContains(respuesta, "Independiente: 2 · Modificador: 3")
+
+        # Filtro por una sucursal coincide con reporte_ventas_periodo (resumen_dia)
+        filtrada = self.client.get(self.url, {"seccion": "sucursales", "sucursal": self.centro.pk})
+        self.assertEqual(filtrada.status_code, 200)
+        reporte_centro = reporte_ventas_periodo(self.centro, hoy, hoy)
+        self.assertEqual(filtrada.context["total_unidades"], reporte_centro["total_unidades"])
+        self.assertEqual(
+            {p["nombre"]: p["cantidad"] for p in filtrada.context["productos_hoy"]},
+            {p["nombre"]: p["cantidad"] for p in reporte_centro["productos"]},
+        )
+        self.assertNotContains(filtrada, "Vaso sundae")
+        self.assertContains(filtrada, f'<option value="{self.centro.pk}" selected>')
+
+        frag = self.client.get(self.url, {"seccion": "sucursales", "sucursal": self.centro.pk, "fragmento": 1})
+        self.assertEqual(frag.status_code, 200)
+        self.assertContains(frag, 'class="product-list"')
+        self.assertNotContains(frag, 'class="bottom-nav"')
+
+    def test_transacciones_orden_filtro_solo_consulta_y_estados(self):
+        self.client.force_login(self.admin)
+        ahora = timezone.localtime()
+        inicio = ahora.replace(hour=9, minute=0, second=0, microsecond=0)
+        if inicio > ahora:
+            inicio = ahora - timedelta(minutes=20)
+        t1 = inicio
+        t2 = inicio + timedelta(minutes=5)
+        t3 = inicio + timedelta(minutes=10)
+        ayer = ahora - timedelta(days=1)
+
+        v1 = self.venta(self.centro, "45.00", metodo="efectivo", fecha=t1)
+        v2 = self.venta(self.norte, "75.50", metodo="tarjeta", estado="anulada", fecha=t2)
+        v3 = self.venta(self.centro, "20.00", descuento="5.00", metodo="otro", fecha=t3)
+        cono = Producto.objects.create(nombre="Cono", tipo="producto")
+        vainilla = VarianteProducto.objects.create(producto=cono, nombre="Vainilla")
+        topping = Producto.objects.create(nombre="Topping", tipo="producto")
+        chispas = VarianteProducto.objects.create(producto=topping, nombre="Chispas")
+        grupo = GrupoModificador.objects.create(nombre="Extras")
+        mod = Modificador.objects.create(grupo=grupo, nombre="Chispas", insumo=chispas)
+        det = VentaDetalle.objects.create(
+            venta=v3, variante=vainilla, producto_nombre="Cono", variante_nombre="Vainilla",
+            cantidad=Decimal("2"), precio_unitario=Decimal("12.50"),
+        )
+        VentaDetalleModificador.objects.create(
+            venta_detalle=det, modificador=mod, nombre="Chispas",
+            insumo=chispas, cantidad_consumida=Decimal("1"), precio_extra=Decimal("5.00"),
+        )
+        v_ayer = self.venta(self.centro, "300.00", metodo="efectivo", fecha=ayer)
+        v_ajena = self.venta(self.ajena, "500.00", metodo="efectivo", fecha=t3)
+
+        respuesta = self.client.get(self.url, {"seccion": "transacciones"})
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual([v.pk for v in respuesta.context["transacciones"]], [v3.pk, v2.pk, v1.pk])
+        self.assertContains(respuesta, 'id="sucursal"')
+        self.assertContains(respuesta, f'<span class="tx-folio">#{v3.pk}</span>')
+        self.assertContains(respuesta, f'<span class="tx-folio">#{v2.pk}</span>')
+        self.assertContains(respuesta, f'<span class="tx-folio">#{v1.pk}</span>')
+        self.assertContains(respuesta, "2× Cono (Vainilla)")
+        self.assertContains(respuesta, "↳ Chispas (+$5.00)")
+        self.assertContains(respuesta, "$25.00")
+        self.assertContains(respuesta, "-$5.00")
+        self.assertContains(respuesta, "$75.50")
+        self.assertContains(respuesta, "Confirmada")
+        self.assertContains(respuesta, "Anulada")
+        self.assertContains(respuesta, "Efectivo")
+        self.assertContains(respuesta, "Tarjeta")
+        self.assertContains(respuesta, "Otro")
+        self.assertContains(respuesta, timezone.localtime(t3).strftime("%H:%M"))
+        self.assertNotContains(respuesta, f'<span class="tx-folio">#{v_ayer.pk}</span>')
+        self.assertNotContains(respuesta, f'<span class="tx-folio">#{v_ajena.pk}</span>')
+        self.assertNotContains(respuesta, "$300.00")
+        self.assertNotContains(respuesta, "$500.00")
+        self.assertNotContains(respuesta, "<form")
+        self.assertNotContains(respuesta, "anular")
+        self.assertNotContains(respuesta, '<body class="private">')
+        self.assertNotContains(respuesta, 'id="privacy"')
+        self.assertNotContains(respuesta, 'class="money tx-total"')
+        self.assertContains(respuesta, '<strong class="tx-total">$75.50</strong>')
+
+        filtrada = self.client.get(self.url, {"seccion": "transacciones", "sucursal": self.norte.pk})
+        self.assertEqual(filtrada.status_code, 200)
+        self.assertEqual([v.pk for v in filtrada.context["transacciones"]], [v2.pk])
+        self.assertContains(filtrada, f'<option value="{self.norte.pk}" selected>')
+
+        frag = self.client.get(self.url, {"seccion": "transacciones", "sucursal": self.centro.pk, "fragmento": 1})
+        self.assertEqual(frag.status_code, 200)
+        self.assertEqual([v.pk for v in frag.context["transacciones"]], [v3.pk, v1.pk])
+        self.assertNotContains(frag, 'class="bottom-nav"')
+
+    def test_permisos_por_sucursal_y_empresa_en_todas_las_secciones(self):
+        encargado = User.objects.create_user(username="encargado_hoy")
+        PerfilUsuario.objects.create(usuario=encargado, administracion=True)
+        self.centro.usuarios.add(encargado)
+
+        self.venta(self.centro, "50.00")
+        self.venta(self.norte, "80.00")
+        self.venta(self.ajena, "120.00")
+
+        self.client.force_login(encargado)
+        for seccion in ("resumen", "sucursales", "transacciones"):
+            self.assertEqual(self.client.get(self.url, {"seccion": seccion, "sucursal": self.norte.pk}).status_code, 400)
+            self.assertEqual(self.client.get(self.url, {"seccion": seccion, "sucursal": self.ajena.pk}).status_code, 400)
+
+        suc_resp = self.client.get(self.url, {"seccion": "sucursales"})
+        self.assertEqual([x["sucursal"] for x in suc_resp.context["sucursales_hoy"]], [self.centro])
+        self.assertNotContains(suc_resp, "Norte")
+
+        tx_resp = self.client.get(self.url, {"seccion": "transacciones"})
+        self.assertEqual(len(tx_resp.context["transacciones"]), 1)
+        self.assertEqual(tx_resp.context["transacciones"][0].sucursal, self.centro)
+
+        sin_admin = User.objects.create_user(username="solo_pos_hoy")
+        PerfilUsuario.objects.create(usuario=sin_admin, administracion=False, ventas=True)
+        self.centro.usuarios.add(sin_admin)
+        self.client.force_login(sin_admin)
+        for seccion in ("sucursales", "transacciones"):
+            self.assertEqual(self.client.get(self.url, {"seccion": seccion}).status_code, 403)
+
+    def test_sin_ventas_en_sucursales_y_transacciones(self):
+        self.client.force_login(self.admin)
+
+        suc = self.client.get(self.url, {"seccion": "sucursales"})
+        self.assertEqual(suc.status_code, 200)
+        self.assertEqual(suc.context["productos_hoy"], [])
+        self.assertEqual(suc.context["total_unidades"], Decimal("0.00"))
+        self.assertContains(suc, "No hay productos vendidos hoy.")
+
+        suc_filtro = self.client.get(self.url, {"seccion": "sucursales", "sucursal": self.centro.pk})
+        self.assertContains(suc_filtro, "No hay productos vendidos hoy en esta sucursal.")
+
+        tx = self.client.get(self.url, {"seccion": "transacciones"})
+        self.assertEqual(tx.status_code, 200)
+        self.assertEqual(tx.context["transacciones"], [])
+        self.assertContains(tx, "No hay transacciones registradas hoy.")
+
+        tx_suc = self.client.get(self.url, {"seccion": "transacciones", "sucursal": self.centro.pk})
+        self.assertContains(tx_suc, "No hay transacciones registradas hoy en esta sucursal.")
+
+        sesion = self.client.session
+        sesion["empresa_activa_id"] = self.otra_empresa.pk
+        sesion.save()
+        suc_vacia = self.client.get(self.url, {"seccion": "sucursales"})
+        self.assertContains(suc_vacia, "No hay sucursales disponibles para consultar.")

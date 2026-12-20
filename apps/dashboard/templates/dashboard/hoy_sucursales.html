@@ -1,0 +1,59 @@
+{% if not sucursales_hoy %}
+<p class="empty-state">No hay sucursales disponibles para consultar.</p>
+{% else %}
+<div class="branch-filter">
+  <label for="sucursal">Sucursal</label>
+  <select id="sucursal" name="sucursal" aria-label="Filtrar por sucursal">
+    <option value="" {% if not seleccion %}selected{% endif %}>Todas las sucursales</option>
+    {% for item in sucursales_hoy %}
+    <option value="{{ item.sucursal.pk }}" {% if seleccion == item.sucursal.pk|stringformat:'s' %}selected{% endif %}>{{ item.sucursal.nombre }}</option>
+    {% endfor %}
+  </select>
+</div>
+<div class="products-head">
+  <div>
+    <h2>Productos vendidos</h2>
+    <p class="products-sub">Toca un producto para ver el detalle</p>
+  </div>
+  <div class="products-total">
+    <span>Unidades</span>
+    <strong>{{ total_unidades|floatformat:"-2" }}</strong>
+  </div>
+</div>
+{% if productos_hoy %}
+<div class="product-list">
+  {% for producto in productos_hoy %}
+  <details class="card product-card">
+    <summary class="product-summary">
+      <div class="product-info">
+        <span class="product-name">{{ producto.nombre }}</span>
+        {% if producto.es_topping %}
+        <span class="product-sub">Independientes y modificadores</span>
+        {% endif %}
+      </div>
+      <div class="product-right">
+        <strong class="product-qty">{{ producto.cantidad|floatformat:"-2" }}</strong>
+        <span class="product-chevron" aria-hidden="true">▾</span>
+      </div>
+    </summary>
+    <div class="product-variants">
+      {% for variante in producto.variantes %}
+      <div class="variant-row">
+        <div class="variant-info">
+          <span class="variant-name">{{ variante.nombre }}</span>
+          {% if producto.es_topping %}
+          <span class="variant-sub">Independiente: {{ variante.cantidad_independiente|floatformat:"-2" }} · Modificador: {{ variante.cantidad_modificador|floatformat:"-2" }}</span>
+          {% endif %}
+        </div>
+        <strong class="variant-qty">{{ variante.cantidad|floatformat:"-2" }}</strong>
+      </div>
+      {% endfor %}
+    </div>
+  </details>
+  {% endfor %}
+</div>
+{% else %}
+<p class="empty-state">No hay productos vendidos hoy{% if seleccion %} en esta sucursal{% endif %}.</p>
+{% endif %}
+{% endif %}
+<p class="updated">Última actualización: <time datetime="{{ actualizado|date:'c' }}">{{ actualizado|date:'d/m/Y H:i:s' }}</time></p>

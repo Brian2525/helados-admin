@@ -1,0 +1,64 @@
+{% load tz %}
+<div class="branch-filter">
+  <label for="sucursal">Sucursal</label>
+  <select id="sucursal" name="sucursal" aria-label="Filtrar por sucursal">
+    <option value="" {% if not seleccion %}selected{% endif %}>Todas las sucursales</option>
+    {% for item in sucursales_hoy %}
+    <option value="{{ item.sucursal.pk }}" {% if seleccion == item.sucursal.pk|stringformat:'s' %}selected{% endif %}>{{ item.sucursal.nombre }}</option>
+    {% endfor %}
+  </select>
+</div>
+{% if transacciones %}
+<div class="tx-list">
+  {% for venta in transacciones %}
+  <details class="card tx-card">
+    <summary class="tx-summary">
+      <div class="tx-top">
+        <div class="tx-id-group">
+          <span class="tx-folio">#{{ venta.pk }}</span>
+          <time class="tx-time" datetime="{{ venta.fecha_hora|date:'c' }}">{{ venta.fecha_hora|localtime|date:"H:i" }}</time>
+        </div>
+        <div class="tx-right">
+          <strong class="tx-total">${{ venta.total|floatformat:2 }}</strong>
+          <span class="tx-chevron" aria-hidden="true">▾</span>
+        </div>
+      </div>
+      {% if venta.detalles.all %}
+      <p class="tx-preview">{% for detalle in venta.detalles.all %}{{ detalle.cantidad|floatformat:"-2" }}× {{ detalle.producto_nombre }}{% if detalle.variante_nombre %} ({{ detalle.variante_nombre }}){% endif %}{% if not forloop.last %} · {% endif %}{% endfor %}</p>
+      {% endif %}
+      <div class="tx-meta">
+        <div class="tx-details">
+          <span class="tx-method">{{ venta.get_metodo_pago_display }}</span>
+          {% if not seleccion %}<span class="tx-branch">{{ venta.sucursal.nombre }}</span>{% endif %}
+        </div>
+        <span class="badge badge-{{ venta.estado }}">{{ venta.get_estado_display }}</span>
+      </div>
+    </summary>
+    <div class="tx-items">
+      {% for detalle in venta.detalles.all %}
+      <div class="tx-item">
+        <div class="tx-item-info">
+          <span class="tx-item-name">{{ detalle.cantidad|floatformat:"-2" }} × {{ detalle.producto_nombre }}{% if detalle.variante_nombre %} · {{ detalle.variante_nombre }}{% endif %}</span>
+          {% for mod in detalle.modificadores.all %}
+          <span class="tx-item-mod">↳ {{ mod.nombre }}{% if mod.precio_extra > 0 %} (+${{ mod.precio_extra|floatformat:2 }}){% endif %}</span>
+          {% endfor %}
+        </div>
+        <strong class="tx-item-sub">${{ detalle.subtotal|floatformat:2 }}</strong>
+      </div>
+      {% empty %}
+      <p class="tx-item-empty">Sin productos detallados.</p>
+      {% endfor %}
+      {% if venta.descuento > 0 %}
+      <div class="tx-extra"><span>Descuento</span><strong>-${{ venta.descuento|floatformat:2 }}</strong></div>
+      {% endif %}
+      {% if venta.estado == "anulada" and venta.motivo_anulacion %}
+      <p class="tx-note">Motivo: {{ venta.motivo_anulacion }}</p>
+      {% endif %}
+    </div>
+  </details>
+  {% endfor %}
+</div>
+{% else %}
+<p class="empty-state">No hay transacciones registradas hoy{% if seleccion %} en esta sucursal{% endif %}.</p>
+{% endif %}
+<p class="updated">Última actualización: <time datetime="{{ actualizado|date:'c' }}">{{ actualizado|date:'d/m/Y H:i:s' }}</time></p>
