@@ -74,7 +74,7 @@
 
             <!-- MOSAICO DE PRODUCTOS -->
             <div class="pos-productos">
-                {% for producto, existencia in tarjetas_pos %}
+                {% for producto, existencia, variantes in tarjetas_pos %}
                     <button type="button"
                             class="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm hover:shadow-md hover:border-blue-400 active:scale-95 transition text-left touch-manipulation"
                             onclick="abrirProducto({{ producto.id }})">
@@ -91,6 +91,11 @@
                             {% if existencia %}
                                 <span class="pos-existencia" title="Existencia teórica al abrir el catálogo">{{ existencia }}</span>
                             {% endif %}
+                            {% for variante in variantes %}
+                                {% for insumo in variante.insumos_receta %}
+                                    <div class="text-xs text-gray-600 mt-1">{% if variantes|length > 1 %}{{ variante.nombre }} · {% endif %}{{ insumo.nombre }}: {{ insumo.existencia }}</div>
+                                {% endfor %}
+                            {% endfor %}
                             <div class="text-xs text-gray-500 mt-1">
                                 {{ producto.variantes_pos|length }}
                                 {% if producto.variantes_pos|length == 1 %}opción{% else %}opciones{% endif %}
@@ -694,6 +699,15 @@ document.addEventListener("DOMContentLoaded", function () {
         contenedor.appendChild(indicador);
     }
 
+    function agregarInsumosReceta(contenedor, variante) {
+        for (const insumo of variante.insumos_receta || []) {
+            const linea = document.createElement("div");
+            linea.className = "text-xs text-gray-600 mt-1";
+            linea.textContent = insumo.nombre + ": " + insumo.existencia;
+            contenedor.appendChild(linea);
+        }
+    }
+
     window.abrirProducto = function (productoId) {
         if (!catalogoDisponible) return;
         const producto = productosPOS[String(productoId)];
@@ -734,6 +748,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
             boton.appendChild(nombre);
             agregarIndicadorExistencia(boton, variante.existencia);
+            agregarInsumosReceta(boton, variante);
             boton.appendChild(precio);
             boton.addEventListener("click", function () {
                 seleccionarVariante(producto, variante);
@@ -772,6 +787,7 @@ document.addEventListener("DOMContentLoaded", function () {
             agregarIndicadorExistencia(existenciaVariante, variante.existencia);
             modalOpciones.appendChild(existenciaVariante);
         }
+        agregarInsumosReceta(modalOpciones, variante);
         const seleccion = new Map();
         const confirmar = document.createElement("button");
         confirmar.type = "button";

@@ -9,11 +9,14 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.inventario.models import (
+    CategoriaProducto,
     GrupoModificador,
     InventarioInicialAutorizado,
     InventarioInicialDetalle,
     Modificador,
     Producto,
+    Receta,
+    RecetaDetalle,
     VarianteModificador,
     VarianteProducto,
 )
@@ -104,6 +107,34 @@ class ExistenciasCatalogoPOSTests(TestCase):
         respuesta = self.client.post(self.url, datos)
         self.assertEqual(respuesta.status_code, 200)
         self.assertEqual(respuesta.json()["total"], "12.00")
+
+    def test_insumos_de_receta_activa_por_sucursal_y_dato_faltante(self):
+        categoria = CategoriaProducto.objects.create(nombre="Envases y desechables")
+        self.oreo.producto.categoria = categoria
+        self.oreo.producto.save(update_fields=["categoria"])
+        helado = VarianteProducto.objects.create(
+            producto=Producto.objects.create(nombre="Helado", tipo="insumo", controlar_inventario=True),
+            nombre="Base", unidad_medida="l",
+        )
+        receta = Receta.objects.create(variante_vendida=self.cono)
+        RecetaDetalle.objects.create(receta=receta, insumo=self.oreo, cantidad=1)
+        RecetaDetalle.objects.create(receta=receta, insumo=self.nuez, cantidad=1)
+        RecetaDetalle.objects.create(receta=receta, insumo=helado, cantidad=Decimal("0.1"))
+
+        self.activar(self.centro)
+        respuesta = self.client.get(self.url)
+        insumos = respuesta.context["catalogo_pos"][str(self.cono.producto_id)]["variantes"][0]["insumos_receta"]
+        self.assertEqual([item["existencia"] for item in insumos], ["0 pzas", "8 pzas"])
+        self.assertContains(respuesta, "Toppings · Oreo: 8 pzas")
+        self.assertNotContains(respuesta, "Helado · Base:")
+
+        self.activar(self.norte)
+        insumos = self.client.get(self.url).context["catalogo_pos"][str(self.cono.producto_id)]["variantes"][0]["insumos_receta"]
+        self.assertEqual([item["existencia"] for item in insumos], ["No disponible (Unidad)", "3 pzas"])
+
+        receta.activa = False
+        receta.save(update_fields=["activa"])
+        self.assertEqual(self.client.get(self.url).context["catalogo_pos"][str(self.cono.producto_id)]["variantes"][0]["insumos_receta"], [])
 
     def test_snapshot_pos_incluye_reglas_y_contexto(self):
         self.activar(self.centro)

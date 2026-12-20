@@ -48,7 +48,7 @@ from .services_cortes import (
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from uuid import UUID
-from apps.inventario.models import VarianteProducto, Producto, InventarioDiario, VarianteModificador
+from apps.inventario.models import VarianteProducto, Producto, InventarioDiario, VarianteModificador, RecetaDetalle
 from apps.inventario.presentacion import formatear_existencia
 from apps.inventario.services import existencias_actuales_por_variante
 from .forms import POSCobroForm
@@ -831,6 +831,10 @@ class POSNuevaVentaView(
             self.get_variantes()
             .prefetch_related(
                 Prefetch(
+                    "receta__detalles",
+                    queryset=RecetaDetalle.objects.select_related("insumo__producto__categoria"),
+                ),
+                Prefetch(
                     "modificadores_disponibles",
                     queryset=modificadores,
                     to_attr="modificadores_pos",
@@ -897,6 +901,23 @@ class POSNuevaVentaView(
             for variante in producto.variantes_pos:
 
                 grupos = {}
+                insumos_receta = []
+                receta = getattr(variante, "receta", None)
+                if receta is not None and receta.activa:
+                    for detalle in receta.detalles.all():
+                        insumo = detalle.insumo
+                        categoria = insumo.producto.categoria
+                        if categoria is None or categoria.nombre.casefold() != "envases y desechables":
+                            continue
+                        fila = existencias.get(insumo.pk)
+                        cantidad = fila["cantidad_teorica"] if fila is not None else None
+                        insumos_receta.append({
+                            "nombre": f"{insumo.producto.nombre} · {insumo.nombre}",
+                            "existencia": (
+                                formatear_existencia(cantidad, insumo.unidad_medida)
+                                if cantidad is not None else f"No disponible ({insumo.get_unidad_medida_display()})"
+                            ),
+                        })
 
                 for config in variante.modificadores_pos:
 
@@ -944,6 +965,7 @@ class POSNuevaVentaView(
                     "imagen": variante.imagen_pos_url,
 
                     "existencia": self.etiqueta_existencia_variante(existencias, variante.pk),
+                    "insumos_receta": insumos_receta,
 
                     "grupos": list(grupos.values()),
 
@@ -1040,7 +1062,7 @@ class POSNuevaVentaView(
             request,
             self.template_name,
             {
-                "tarjetas_pos": [(producto, catalogo[str(producto.pk)]["existencia"]) for producto in productos],
+                "tarjetas_pos": [(producto, catalogo[str(producto.pk)]["existencia"], catalogo[str(producto.pk)]["variantes"]) for producto in productos],
                 "catalogo_pos": catalogo,
                 "promociones_pos": promociones_pos,
                 "pos_usuario_id": request.user.pk,

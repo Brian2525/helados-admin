@@ -151,4 +151,11 @@ Informar de forma concisa:
 Máximo 200 palabras por defecto, salvo solicitud expresa
 o cuando sea necesario explicar un problema importante.
 
-Detenerse al completar el alcance autorizado.
+
+- Enfocarse en reportes, inventarios, administración y finanzas.
+- Desarrollar consultas, cálculos e indicadores de negocio.
+- No modificar la lógica del POS sin autorización.
+- Trabajar exclusivamente en develop.
+
+
+Detenerse al completar el alcance autorizado. 
