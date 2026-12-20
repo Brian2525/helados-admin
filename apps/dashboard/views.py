@@ -1,22 +1,23 @@
 from calendar import monthrange
 from decimal import Decimal
-from datetime import timedelta, date
+from datetime import datetime, time, timedelta, date
 from django.utils import timezone
-from django.db.models import Sum
+from django.db.models import Sum, Count, Avg, Q
 from django.views.generic import TemplateView
 from apps.gastos.models import Gasto
+from apps.inventario.models import Producto
 from apps.ventas.models import ResumenSemanal, VentaDiaria, Venta, CorteCaja
+from apps.ventas.services import (
+    integrar_toppings_reporte,
+    productos_vendidos_periodo,
+    toppings_vendidos_periodo,
+)
 from apps.sucursales.models import Sucursal
 from apps.servicios.models import ServicioRecurrente, PagoServicio
 from django.contrib.auth.mixins import LoginRequiredMixin
 from apps.core.mixins import SucursalPermissionMixin, ModulePermissionMixin
 from apps.compras.queries_recomendacion import resumen_recomendaciones, tablas_recomendacion_compra
 
-from django.db.models import (
-    Sum,
-    Count,
-    Avg,
-)
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponseBadRequest
 from django.shortcuts import render, redirect
@@ -26,6 +27,11 @@ from apps.core.mobile import es_navegador_movil
 class VentasHoyView(ModulePermissionMixin, SucursalPermissionMixin, LoginRequiredMixin, TemplateView):
     module_permission = "administracion"
     template_name = "dashboard/hoy.html"
+    SECCIONES = {
+        "resumen": "dashboard/hoy_resumen.html",
+        "sucursales": "dashboard/hoy_sucursales.html",
+        "transacciones": "dashboard/hoy_transacciones.html",
+    }
 
     def dispatch(self, request, *args, **kwargs):
         if request.user.is_authenticated and not request.user.is_superuser:
@@ -34,42 +40,163 @@ class VentasHoyView(ModulePermissionMixin, SucursalPermissionMixin, LoginRequire
                 raise PermissionDenied
         return super().dispatch(request, *args, **kwargs)
 
+    @staticmethod
+    def _productos_vendidos_hoy(sucursales, hoy):
+        total_unidades = Decimal("0.00")
+        productos_acumulados = {}
+
+        for sucursal in sucursales:
+            productos_suc = productos_vendidos_periodo(sucursal, hoy, hoy)
+            total_unidades += sum(
+                (producto["cantidad"] for producto in productos_suc),
+                Decimal("0.00"),
+            )
+            try:
+                toppings_suc = toppings_vendidos_periodo(sucursal, hoy, hoy)
+            except (Producto.DoesNotExist, Producto.MultipleObjectsReturned):
+                toppings_suc = []
+            productos_suc = integrar_toppings_reporte(productos_suc, toppings_suc)
+
+            for producto in productos_suc:
+                clave_prod = producto["producto_id"]
+                if clave_prod not in productos_acumulados:
+                    productos_acumulados[clave_prod] = {
+                        "producto_id": clave_prod,
+                        "nombre": producto["nombre"],
+                        "cantidad": Decimal("0.00"),
+                        "es_topping": bool(producto.get("es_topping")),
+                        "variantes": {},
+                    }
+                acum_prod = productos_acumulados[clave_prod]
+                acum_prod["cantidad"] += producto["cantidad"]
+                if producto.get("es_topping"):
+                    acum_prod["es_topping"] = True
+
+                for variante in producto["variantes"]:
+                    clave_var = variante["variante_id"]
+                    if clave_var not in acum_prod["variantes"]:
+                        acum_prod["variantes"][clave_var] = {
+                            "variante_id": clave_var,
+                            "nombre": variante["nombre"],
+                            "cantidad": Decimal("0.00"),
+                            "cantidad_independiente": Decimal("0.00"),
+                            "cantidad_modificador": Decimal("0.00"),
+                        }
+                    acum_var = acum_prod["variantes"][clave_var]
+                    acum_var["cantidad"] += variante["cantidad"]
+                    acum_var["cantidad_independiente"] += variante.get("cantidad_independiente", Decimal("0.00"))
+                    acum_var["cantidad_modificador"] += variante.get("cantidad_modificador", Decimal("0.00"))
+
+        productos = []
+        for producto in productos_acumulados.values():
+            producto["variantes"] = sorted(
+                producto["variantes"].values(),
+                key=lambda item: (-item["cantidad"], item["nombre"]),
+            )
+            productos.append(producto)
+        productos.sort(key=lambda item: (-item["cantidad"], item["nombre"]))
+        return productos, total_unidades
+
     def get(self, request, *args, **kwargs):
+        seccion = request.GET.get("seccion") or "resumen"
+        if seccion not in self.SECCIONES:
+            seccion = "resumen"
+
         sucursales = list(self.get_sucursales_usuario().order_by("nombre", "pk"))
+        sucursal_ids = [s.pk for s in sucursales]
         seleccion = request.GET.get("sucursal", "")
         if seleccion and not any(str(s.pk) == seleccion for s in sucursales):
             return HttpResponseBadRequest("Sucursal no autorizada")
 
-        ventas = self.filtrar_por_sucursal_usuario(Venta.objects.filter(
-            fecha_hora__date=timezone.localdate(),
-            estado=Venta.EstadoVenta.CONFIRMADA,
-        )).filter(sucursal_id__in=[s.pk for s in sucursales])
-        if seleccion:
-            ventas = ventas.filter(sucursal_id=seleccion)
+        hoy = timezone.localdate()
+        inicio_dia = timezone.make_aware(datetime.combine(hoy, time.min))
+        fin_dia = timezone.make_aware(datetime.combine(hoy + timedelta(days=1), time.min))
 
-        resumen = ventas.aggregate(
-            total=Sum("total"), tickets=Count("pk"), descuentos=Sum("descuento"),
-            efectivo=Sum("efectivo"), tarjeta=Sum("tarjeta"),
+        ventas_dia = self.filtrar_por_sucursal_usuario(
+            Venta.objects.filter(
+                fecha_hora__gte=inicio_dia,
+                fecha_hora__lt=fin_dia,
+                sucursal_id__in=sucursal_ids,
+            )
         )
+        ventas_confirmadas = ventas_dia.filter(estado=Venta.EstadoVenta.CONFIRMADA)
+
         cero = Decimal("0.00")
-        resumen = {clave: (valor or (0 if clave == "tickets" else cero)) for clave, valor in resumen.items()}
-        resumen["otros"] = ventas.filter(metodo_pago=Venta.MetodoPago.OTRO).aggregate(total=Sum("total"))["total"] or cero
-        resumen["promedio"] = resumen["total"] / resumen["tickets"] if resumen["tickets"] else cero
+        agregados_sucursal = {
+            fila["sucursal_id"]: fila
+            for fila in ventas_confirmadas.values("sucursal_id").annotate(
+                total_neto=Sum("total"),
+                tickets=Count("pk"),
+                total_efectivo=Sum("efectivo"),
+                total_tarjeta=Sum("tarjeta"),
+                total_otros=Sum("total", filter=Q(metodo_pago=Venta.MetodoPago.OTRO)),
+            )
+        }
+        lista = []
+        for s in sucursales:
+            fila = agregados_sucursal.get(s.pk) or {}
+            total = fila.get("total_neto") or cero
+            tickets = fila.get("tickets") or 0
+            lista.append({
+                "sucursal": s,
+                "total": total,
+                "efectivo": fila.get("total_efectivo") or cero,
+                "tarjeta": fila.get("total_tarjeta") or cero,
+                "otros": fila.get("total_otros") or cero,
+                "tickets": tickets,
+                "promedio": total / tickets if tickets else cero,
+            })
+        lista.sort(key=lambda item: (-item["total"], item["sucursal"].nombre))
 
-        por_sucursal = {fila["sucursal_id"]: fila["total"] for fila in
-                        self.filtrar_por_sucursal_usuario(Venta.objects.filter(
-                            fecha_hora__date=timezone.localdate(),
-                            estado=Venta.EstadoVenta.CONFIRMADA,
-                            sucursal_id__in=[s.pk for s in sucursales],
-                        )).values("sucursal_id").annotate(total=Sum("total"))}
-        lista = sorted(
-            [{"sucursal": s, "total": por_sucursal.get(s.pk, cero)} for s in sucursales],
-            key=lambda item: (-item["total"], item["sucursal"].nombre),
-        )
-        contexto = {"resumen": resumen, "sucursales_hoy": lista,
-                    "seleccion": seleccion, "actualizado": timezone.localtime()}
+        contenido_template = self.SECCIONES[seccion]
+        contexto = {
+            "seccion": seccion,
+            "contenido_template": contenido_template,
+            "sucursales_hoy": lista,
+            "seleccion": seleccion,
+            "actualizado": timezone.localtime(),
+        }
+
+        if seccion == "resumen":
+            ventas = ventas_confirmadas.filter(sucursal_id=seleccion) if seleccion else ventas_confirmadas
+            agregado = ventas.aggregate(
+                total_neto=Sum("total"),
+                tickets=Count("pk"),
+                descuentos=Sum("descuento"),
+                total_efectivo=Sum("efectivo"),
+                total_tarjeta=Sum("tarjeta"),
+                total_otros=Sum("total", filter=Q(metodo_pago=Venta.MetodoPago.OTRO)),
+            )
+            tickets = agregado["tickets"] or 0
+            total = agregado["total_neto"] or cero
+            contexto["resumen"] = {
+                "total": total,
+                "tickets": tickets,
+                "descuentos": agregado["descuentos"] or cero,
+                "efectivo": agregado["total_efectivo"] or cero,
+                "tarjeta": agregado["total_tarjeta"] or cero,
+                "otros": agregado["total_otros"] or cero,
+                "promedio": total / tickets if tickets else cero,
+            }
+        elif seccion == "sucursales":
+            sucursales_consulta = (
+                [s for s in sucursales if str(s.pk) == seleccion]
+                if seleccion
+                else sucursales
+            )
+            productos_hoy, total_unidades = self._productos_vendidos_hoy(sucursales_consulta, hoy)
+            contexto["productos_hoy"] = productos_hoy
+            contexto["total_unidades"] = total_unidades
+        elif seccion == "transacciones":
+            ventas_tx = ventas_dia.filter(sucursal_id=seleccion) if seleccion else ventas_dia
+            contexto["transacciones"] = list(
+                ventas_tx.select_related("sucursal")
+                .prefetch_related("detalles__modificadores")
+                .order_by("-fecha_hora", "-pk")
+            )
+
         if request.GET.get("fragmento") == "1":
-            return render(request, "dashboard/hoy_resumen.html", contexto)
+            return render(request, contenido_template, contexto)
         return render(request, self.template_name, contexto)
 
 
