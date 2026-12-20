@@ -32,6 +32,16 @@ from django.db.models import Q
 from django.utils import timezone
 from apps.core.mixins import SucursalQuerysetMixin, SucursalFormMixin,SucursalPermissionMixin,PropietarioQuerysetMixin, ModulePermissionMixin
 from .queries_recomendacion import tablas_recomendacion_compra
+from .models import ConfiguracionCompraInsumo
+from apps.inventario.models import VarianteProducto
+import re
+
+
+def telefono_whatsapp(telefono):
+    if not re.fullmatch(r"\+?[\d\s().-]+", telefono or ""):
+        return ""
+    digitos = re.sub(r"\D", "", telefono)
+    return digitos if 10 <= len(digitos) <= 15 else ""
 
 
 class RecomendacionesCompraView(LoginRequiredMixin, UserPassesTestMixin, ModulePermissionMixin, SucursalPermissionMixin, TemplateView):
@@ -45,6 +55,17 @@ class RecomendacionesCompraView(LoginRequiredMixin, UserPassesTestMixin, ModuleP
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         context["tablas_compra"] = tablas_recomendacion_compra(self.get_sucursales_usuario())
+        for tabla in context["tablas_compra"]:
+            for grupo in tabla["proveedores"] + tabla["proveedores_sucursal"]:
+                grupo["telefono_whatsapp"] = telefono_whatsapp(grupo["proveedor"].telefono)
+        context["sin_configurar"] = []
+        empresas = {s.empresa_id: s.empresa for s in self.get_sucursales_usuario().select_related("empresa") if s.empresa_id}
+        variantes = VarianteProducto.objects.filter(activo=True, producto__activo=True, producto__controlar_inventario=True, producto__tipo__in=["insumo", "ambos"]).select_related("producto")
+        for empresa in empresas.values():
+            configuradas = ConfiguracionCompraInsumo.objects.filter(empresa=empresa).values_list("variante_id", flat=True)
+            faltantes = variantes.exclude(pk__in=configuradas)
+            if faltantes.exists():
+                context["sin_configurar"].append({"empresa": empresa, "variantes": faltantes})
         perfil = getattr(self.request.user, "perfil", None)
         context["puede_ajustar_inventario"] = (
             self.request.user.is_superuser or bool(perfil and perfil.inventario)

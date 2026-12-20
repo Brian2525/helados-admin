@@ -164,6 +164,40 @@ class RecomendacionesDashboardTests(TestCase):
         self.assertContains(respuesta, reverse("sucursales:empresas"))
         self.assertNotContains(respuesta, "DEMO Base de helado")
 
+    def test_agrupa_por_proveedor_y_aisla_empresa_activa(self):
+        segundo = Proveedor.objects.create(propietario=self.dueno, nombre="Segundo", telefono="+52 5512345678")
+        chocolate = VarianteProducto.objects.create(producto=self.variante.producto, nombre="Chocolate", unidad_medida="l")
+        ConfiguracionCompraInsumo.objects.create(empresa=self.empresa, variante=chocolate, proveedor=segundo, plazo_entrega_dias=2, presentacion_compra=18)
+        otra_empresa = Empresa.objects.create(nombre="Otra", propietario=self.dueno)
+        otra_sucursal = Sucursal.objects.create(nombre="Otra sucursal", empresa=otra_empresa)
+        ConfiguracionCompraInsumo.objects.create(empresa=otra_empresa, variante=self.variante, proveedor=segundo, plazo_entrega_dias=2, presentacion_compra=18)
+        self.client.force_login(self.dueno)
+        sesion = self.client.session
+        sesion["empresa_activa_id"] = self.empresa.pk
+        sesion.save()
+
+        def calcular(sucursales, variante):
+            return {"variante": variante, "proveedor": self.proveedor if variante == self.variante else segundo,
+                    "pedir_hoy": True, "cantidad_presentaciones": 2, "nombre_presentacion": "caja",
+                    "motivo_revision": None, "sucursales": []}
+
+        with patch("apps.compras.queries_recomendacion.sugerencia_compra_centralizada", side_effect=calcular):
+            respuesta = self.client.get(reverse("compras:recomendaciones"))
+        self.assertEqual(len(respuesta.context["tablas_compra"]), 1)
+        self.assertEqual(len(respuesta.context["tablas_compra"][0]["proveedores"]), 2)
+        self.assertContains(respuesta, 'data-telefono="525512345678"')
+        self.assertNotContains(respuesta, otra_sucursal.nombre)
+        self.assertNotContains(respuesta, 'href="https://wa.me/')
+
+    def test_proveedor_inactivo_y_telefono_invalido(self):
+        self.proveedor.activo = False
+        self.proveedor.save()
+        self.client.force_login(self.dueno)
+        respuesta = self.client.get(reverse("compras:recomendaciones"))
+        self.assertEqual(respuesta.context["tablas_compra"][0]["proveedores"], [])
+        self.assertEqual(len(respuesta.context["tablas_compra"][0]["sin_proveedor"]), 1)
+        self.assertContains(respuesta, "Insumos sin proveedor activo")
+
 
 class VentasHoyTests(TestCase):
     def setUp(self):

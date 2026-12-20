@@ -23,5 +23,7 @@ admin.site.register(CuentaPorPagar, CuentaPorPagarAdmin)
 class ConfiguracionCompraInsumoAdmin(admin.ModelAdmin):
     list_display = ["empresa", "variante", "proveedor", "plazo_entrega_dias", "nombre_presentacion", "presentacion_compra", "dias_cobertura_compra"]
     list_select_related = ["empresa", "variante", "proveedor"]
+    list_filter = ["empresa", "proveedor"]
+    search_fields = ["variante__producto__nombre", "variante__nombre", "proveedor__nombre"]
 
 # Register your models here.
