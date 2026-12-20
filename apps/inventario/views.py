@@ -296,9 +296,9 @@ class InventarioDiarioView(SucursalPermissionMixin, LoginRequiredMixin, View):
     def get_sucursales(self):
         return self.get_sucursales_usuario()
 
-    def get_variantes_inventario(self):
+    def get_variantes_inventario(self, sucursal=None):
 
-        return (
+        qs = (
             VarianteProducto.objects.filter(
                 activo=True,
                 producto__activo=True,
@@ -309,15 +309,15 @@ class InventarioDiarioView(SucursalPermissionMixin, LoginRequiredMixin, View):
             )
             .select_related("producto",
                             "producto__categoria")
+        )
+        if sucursal is not None:
+            qs = qs.exclude(sucursales_deshabilitadas__sucursal=sucursal)
 
-
-            
-            .order_by(
-                "producto__nombre",
-                "nombre",
-                "producto__categoria__nombre",
-                "pk",
-            )
+        return qs.order_by(
+            "producto__nombre",
+            "nombre",
+            "producto__categoria__nombre",
+            "pk",
         )
 
     # ==========================================================
@@ -339,7 +339,7 @@ class InventarioDiarioView(SucursalPermissionMixin, LoginRequiredMixin, View):
 
             fecha = timezone.localdate()
 
-            variantes = list(self.get_variantes_inventario())
+            variantes = list(self.get_variantes_inventario(sucursal))
 
             # ==========================================
             # VERIFICAR INVENTARIO YA REGISTRADO
@@ -467,7 +467,7 @@ class InventarioDiarioView(SucursalPermissionMixin, LoginRequiredMixin, View):
         # VARIANTES PERMITIDAS
         # ==========================================
 
-        variantes = list(self.get_variantes_inventario())
+        variantes = list(self.get_variantes_inventario(sucursal))
 
         variantes_por_id = {variante.id: variante for variante in variantes}
 
@@ -914,7 +914,9 @@ class PreparacionCreateView(
     def get_variante(self):
 
         return get_object_or_404(
-            VarianteProducto.objects.select_related("producto"),
+            VarianteProducto.objects.select_related("producto").exclude(
+                sucursales_deshabilitadas__sucursal=self.request.sucursal_activa
+            ),
             id=self.kwargs["variante_id"],
             activo=True,
             producto__activo=True,
@@ -989,6 +991,9 @@ class PreparacionListView(
                     Receta.MomentoConsumo.PREPARACION
                 ),
             )
+            .exclude(
+                sucursales_deshabilitadas__sucursal=self.request.sucursal_activa
+            )
             .distinct()
             .order_by("nombre")
         )
@@ -1054,6 +1059,7 @@ class MovimientoInventarioCatalogoView(
             VarianteProducto.objects.filter(
                 activo=True, producto__activo=True, producto__controlar_inventario=True,
             )
+            .exclude(sucursales_deshabilitadas__sucursal=self.request.sucursal_activa)
             .select_related("producto__categoria")
             .order_by("producto__categoria__nombre", "producto__categoria_id", "producto__nombre", "nombre")
         )
@@ -1093,7 +1099,9 @@ class MovimientoInventarioConSaldoView(
 
     def get_variante(self):
         return get_object_or_404(
-            VarianteProducto.objects.select_related("producto"),
+            VarianteProducto.objects.select_related("producto").exclude(
+                sucursales_deshabilitadas__sucursal=self.request.sucursal_activa
+            ),
             id=self.kwargs["variante_id"],
             activo=True,
             producto__activo=True,
@@ -1499,7 +1507,7 @@ class MovimientoInventarioPOSCreateView(
             request,
             self.template_name,
             {
-                "form": MovimientoInventarioPOSForm(),
+                "form": MovimientoInventarioPOSForm(sucursal=request.sucursal_activa),
                 "sucursal_activa": request.sucursal_activa,
                 "pos_seccion": "mas",
             },
@@ -1508,7 +1516,10 @@ class MovimientoInventarioPOSCreateView(
     @transaction.atomic
     def post(self, request):
 
-        form = MovimientoInventarioPOSForm(request.POST)
+        form = MovimientoInventarioPOSForm(
+            request.POST,
+            sucursal=request.sucursal_activa,
+        )
 
         if form.is_valid():
 
@@ -1775,6 +1786,9 @@ class InventarioInicialPOSView(
                 activo=True,
                 producto__activo=True,
                 producto__controlar_inventario=True,
+            )
+            .exclude(
+                sucursales_deshabilitadas__sucursal=self.request.sucursal_activa
             )
             .select_related("producto")
             .order_by("producto__nombre", "nombre", "id")

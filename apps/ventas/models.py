@@ -727,3 +727,33 @@ class VentaDetalleModificador(models.Model):
 
     def __str__(self):
         return f"{self.venta_detalle} - {self.nombre}"
+
+
+class VarianteSucursalDeshabilitada(models.Model):
+    sucursal = models.ForeignKey(
+        Sucursal,
+        on_delete=models.CASCADE,
+        related_name="variantes_deshabilitadas",
+    )
+
+    variante = models.ForeignKey(
+        VarianteProducto,
+        on_delete=models.CASCADE,
+        related_name="sucursales_deshabilitadas",
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Variante deshabilitada por sucursal"
+        verbose_name_plural = "Variantes deshabilitadas por sucursal"
+        ordering = ["sucursal__nombre", "variante__producto__nombre", "variante__nombre"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["sucursal", "variante"],
+                name="unique_variante_deshabilitada_sucursal",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.sucursal} - {self.variante} (deshabilitada)"

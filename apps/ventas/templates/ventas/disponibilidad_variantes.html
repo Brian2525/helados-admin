@@ -1,0 +1,162 @@
+{% extends 'core/base_dashboard.html' %}
+
+{% block title %}Variantes por sucursal{% endblock %}
+
+{% block content %}
+<div class="max-w-5xl mx-auto space-y-6">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+        <div>
+            <h1 class="text-2xl font-bold text-slate-900">
+                Variantes por sucursal{% if empresa_activa %} · {{ empresa_activa.nombre }}{% endif %}
+            </h1>
+            <p class="text-sm text-slate-600 mt-1">
+                Activa o desactiva manualmente las variantes disponibles en el POS y en el inventario de cada sucursal.
+                Las variantes activas quedan habilitadas por defecto; las deshabilitadas no aparecerán en el POS ni en las pantallas operativas de inventario de esa sucursal.
+            </p>
+        </div>
+    </div>
+
+    {% if messages %}
+        <div class="space-y-2">
+            {% for message in messages %}
+                <div role="status" class="rounded-lg border px-4 py-3 text-sm font-medium {% if message.tags == 'error' %}border-red-200 bg-red-50 text-red-800{% else %}border-emerald-200 bg-emerald-50 text-emerald-800{% endif %}">
+                    {{ message }}
+                </div>
+            {% endfor %}
+        </div>
+    {% endif %}
+
+    {% if sucursales %}
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+            <form method="get" action="{% url 'ventas:disponibilidad_variantes' %}" class="flex flex-wrap items-end gap-3">
+                <div class="flex-1 min-w-[220px]">
+                    <label for="selector-sucursal" class="block text-sm font-semibold text-slate-700 mb-1">
+                        Sucursal
+                    </label>
+                    <select id="selector-sucursal" name="sucursal" onchange="this.form.submit()"
+                            class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-500 focus:outline-none">
+                        {% for sucursal in sucursales %}
+                            <option value="{{ sucursal.pk }}" {% if sucursal_seleccionada and sucursal.pk == sucursal_seleccionada.pk %}selected{% endif %}>
+                                {{ sucursal.nombre }}{% if not sucursal.activa %} (Inactiva){% endif %}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <button type="submit"
+                        class="rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700">
+                    Consultar
+                </button>
+            </form>
+        </div>
+
+        {% if sucursal_seleccionada %}
+            {% if productos_grupos %}
+                <form method="post" action="{% url 'ventas:disponibilidad_variantes' %}" class="space-y-4">
+                    {% csrf_token %}
+                    <input type="hidden" name="sucursal" value="{{ sucursal_seleccionada.pk }}">
+
+                    <div class="flex flex-wrap items-center justify-between gap-3 bg-white rounded-xl border border-slate-200 shadow-sm px-4 py-3">
+                        <div class="text-sm text-slate-700">
+                            <span class="font-semibold text-slate-900">{{ sucursal_seleccionada.nombre }}</span>:
+                            <span id="contador-habilitadas" class="font-semibold text-emerald-700">{{ total_habilitadas }}</span>
+                            de <span class="font-semibold">{{ total_variantes }}</span> variantes habilitadas
+                            {% if total_deshabilitadas %}
+                                <span class="text-slate-500">({{ total_deshabilitadas }} deshabilitada{{ total_deshabilitadas|pluralize:"s" }})</span>
+                            {% endif %}
+                        </div>
+                        <button type="submit"
+                                class="rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 text-sm font-semibold shadow-sm transition">
+                            Guardar cambios
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {% for grupo in productos_grupos %}
+                            <section class="producto-card bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                                <header class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                                    <div>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                            <h2 class="font-bold text-slate-900">{{ grupo.producto.nombre }}</h2>
+                                            <span class="text-xs font-medium px-2 py-0.5 rounded bg-slate-200 text-slate-700">
+                                                {{ grupo.producto.get_tipo_display }}
+                                            </span>
+                                        </div>
+                                        <p class="text-xs text-slate-500">
+                                            {{ grupo.variantes|length }} variante{{ grupo.variantes|length|pluralize:"s" }} activa{{ grupo.variantes|length|pluralize:"s" }}
+                                        </p>
+                                    </div>
+                                    <span class="badge-oculto text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 {% if grupo.habilitadas > 0 %}hidden{% endif %}">
+                                        Oculto en POS e inventario
+                                    </span>
+                                </header>
+                                <div class="divide-y divide-slate-100">
+                                    {% for variante in grupo.variantes %}
+                                        <input type="hidden" name="variantes_mostradas" value="{{ variante.id }}">
+                                        <label class="flex items-center justify-between gap-3 px-4 py-3 hover:bg-slate-50 cursor-pointer">
+                                            <div class="min-w-0">
+                                                <div class="text-sm font-medium text-slate-900">{{ variante.nombre }}</div>
+                                                <div class="text-xs text-slate-500">${{ variante.precio_venta|floatformat:2 }}</div>
+                                            </div>
+                                            <span class="relative inline-flex items-center shrink-0">
+                                                <input type="checkbox"
+                                                       name="variantes_habilitadas"
+                                                       value="{{ variante.id }}"
+                                                       {% if variante.habilitada %}checked{% endif %}
+                                                       class="toggle-variante sr-only peer">
+                                                <span class="w-11 h-6 bg-slate-300 rounded-full peer peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-600 peer-checked:bg-emerald-600 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"></span>
+                                            </span>
+                                        </label>
+                                    {% endfor %}
+                                </div>
+                            </section>
+                        {% endfor %}
+                    </div>
+
+                    <div class="flex justify-end">
+                        <button type="submit"
+                                class="rounded-lg bg-blue-600 hover:bg-blue-700 text-white px-6 py-2.5 text-sm font-semibold shadow-sm transition">
+                            Guardar cambios
+                        </button>
+                    </div>
+                </form>
+            {% else %}
+                <div class="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-500">
+                    No hay productos con variantes activas disponibles para el POS.
+                </div>
+            {% endif %}
+        {% endif %}
+    {% else %}
+        <div class="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-500">
+            No hay sucursales disponibles para configurar en el contexto actual.
+        </div>
+    {% endif %}
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const contador = document.getElementById("contador-habilitadas");
+    const toggles = document.querySelectorAll(".toggle-variante");
+    function actualizarEstados() {
+        let activas = 0;
+        document.querySelectorAll(".producto-card").forEach(function (card) {
+            const checks = card.querySelectorAll(".toggle-variante");
+            let habilitadasProducto = 0;
+            checks.forEach(function (chk) {
+                if (chk.checked) {
+                    activas += 1;
+                    habilitadasProducto += 1;
+                }
+            });
+            const badge = card.querySelector(".badge-oculto");
+            if (badge) {
+                badge.classList.toggle("hidden", habilitadasProducto > 0);
+            }
+        });
+        if (contador) contador.textContent = String(activas);
+    }
+    toggles.forEach(function (toggle) {
+        toggle.addEventListener("change", actualizarEstados);
+    });
+});
+</script>
+{% endblock %}

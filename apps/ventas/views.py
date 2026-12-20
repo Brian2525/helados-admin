@@ -39,7 +39,19 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from apps.core.mixins import SucursalQuerysetMixin, SucursalFormMixin,ModulePermissionMixin, SucursalPermissionMixin, SucursalActivaMixin
 from apps.core.capacitacion import perfiles_capacitacion
 from .services import construir_resumen_semanal
-from .models import Venta, VentaDetalle, CierreDiario, CorteCaja
+from .models import (
+    Venta,
+    VentaDetalle,
+    CierreDiario,
+    CorteCaja,
+    VarianteSucursalDeshabilitada,
+)
+from apps.sucursales.acceso import (
+    EMPRESA_ACTIVA,
+    empresa_activa,
+    empresas_administrables,
+    sucursales_del_usuario,
+)
 from .services_cortes import (
     fecha_transicion_cortes, resumen_pendiente_corte,
     generar_corte_caja, ventas_pendientes_corte,
@@ -353,27 +365,49 @@ class VentaCreateView(SucursalPermissionMixin, LoginRequiredMixin, View):
         formset = VentaDetalleFormSet(request.POST)
 
         if form.is_valid() and formset.is_valid():
-            venta = form.save(commit=False)
-            venta.usuario = request.user
-            venta.estado = Venta.EstadoVenta.CONFIRMADA
-            venta.subtotal = Decimal("0.00")
-            venta.total = Decimal("0.00")
-            venta.save()
-
-            formset.instance = venta
-            detalles = formset.save()
-
-            venta.recalcular_totales()
-
-            messages.success(
-                request,
-                "La venta fue registrada correctamente."
+            sucursal = form.cleaned_data["sucursal"]
+            deshabilitadas_ids = set(
+                VarianteSucursalDeshabilitada.objects.filter(
+                    sucursal=sucursal
+                ).values_list("variante_id", flat=True)
             )
+            variantes_no_disponibles = [
+                f"{detalle_form.cleaned_data['variante'].producto.nombre} - {detalle_form.cleaned_data['variante'].nombre}"
+                for detalle_form in formset.forms
+                if detalle_form.cleaned_data
+                and not detalle_form.cleaned_data.get("DELETE", False)
+                and detalle_form.cleaned_data.get("variante")
+                and detalle_form.cleaned_data["variante"].pk in deshabilitadas_ids
+            ]
+            if variantes_no_disponibles:
+                form.add_error(
+                    None,
+                    "No se puede registrar la venta porque las siguientes variantes no están disponibles en la sucursal: "
+                    + ", ".join(variantes_no_disponibles)
+                    + ".",
+                )
+            else:
+                venta = form.save(commit=False)
+                venta.usuario = request.user
+                venta.estado = Venta.EstadoVenta.CONFIRMADA
+                venta.subtotal = Decimal("0.00")
+                venta.total = Decimal("0.00")
+                venta.save()
 
-            return redirect(
-                "ventas:venta_detail",
-                pk=venta.pk
-            )
+                formset.instance = venta
+                detalles = formset.save()
+
+                venta.recalcular_totales()
+
+                messages.success(
+                    request,
+                    "La venta fue registrada correctamente."
+                )
+
+                return redirect(
+                    "ventas:venta_detail",
+                    pk=venta.pk
+                )
 
         return render(
             request,
@@ -551,7 +585,7 @@ class VentaAnularView(
 class POSCalculoMixin: 
 
     
-    def calcular_totales_pos(self, pos_data):
+    def calcular_totales_pos(self, pos_data, *, validar_disponibilidad_sucursal=True):
 
         from apps.promociones.services import (
             calcular_promociones_carrito,
@@ -582,6 +616,16 @@ class POSCalculoMixin:
                 "La sucursal de esta venta no está disponible."
             )
 
+        deshabilitadas_ids = (
+            set(
+                VarianteSucursalDeshabilitada.objects.filter(
+                    sucursal=sucursal
+                ).values_list("variante_id", flat=True)
+            )
+            if validar_disponibilidad_sucursal
+            else set()
+        )
+
         # ==========================================
         # LEER PRODUCTOS
         # ==========================================
@@ -597,6 +641,11 @@ class POSCalculoMixin:
                 producto__activo=True,
                 producto__tipo__in=["terminado", "ambos"],
             )
+
+            if validar_disponibilidad_sucursal and variante.id in deshabilitadas_ids:
+                raise ValidationError(
+                    f"La variante «{variante.producto.nombre} - {variante.nombre}» no está disponible en esta sucursal."
+                )
 
             try:
                 cantidad = Decimal(str(item["cantidad"]))
@@ -796,6 +845,9 @@ class POSNuevaVentaView(
                 producto__registrar_venta_diaria=True,
                 producto__tipo__in=["terminado", "ambos"],
             )
+            .exclude(
+                sucursales_deshabilitadas__sucursal=self.request.sucursal_activa
+            )
             .select_related("producto")
             .order_by("nombre")
         )
@@ -827,8 +879,10 @@ class POSNuevaVentaView(
             )
         )
 
+        variantes_disponibles = self.get_variantes()
+
         variantes_activas = (
-            self.get_variantes()
+            variantes_disponibles
             .prefetch_related(
                 Prefetch(
                     "receta__detalles",
@@ -848,9 +902,8 @@ class POSNuevaVentaView(
                 activo=True,
                 registrar_venta_diaria=True,
                 tipo__in=["terminado", "ambos"],
-                variantes_producto__activo=True,
+                id__in=variantes_disponibles.values("producto_id"),
             )
-            .distinct()
             .prefetch_related(
                 Prefetch(
                     "variantes_producto",
@@ -1362,6 +1415,9 @@ class POSCobroView(
 
         except ValidationError as exc:
 
+            request.session.pop("pos_venta", None)
+            request.session.modified = True
+
             messages.error(
                 request,
                 " ".join(exc.messages),
@@ -1439,6 +1495,9 @@ class POSCobroView(
             calculo = self.calcular_totales_pos(pos_data)
 
         except ValidationError as exc:
+
+            request.session.pop("pos_venta", None)
+            request.session.modified = True
 
             messages.error(
                 request,
@@ -2077,10 +2136,15 @@ class POSCalcularPromocionesView(
             cantidades_recibidas[variante_id] = cantidad
 
         # 2. Consultar precios reales en la BD
-        variantes = VarianteProducto.objects.filter(
-            id__in=cantidades_recibidas.keys(),
-            activo=True,
-            producto__activo=True,
+        variantes = (
+            VarianteProducto.objects.filter(
+                id__in=cantidades_recibidas.keys(),
+                activo=True,
+                producto__activo=True,
+            )
+            .exclude(
+                sucursales_deshabilitadas__sucursal=request.sucursal_activa
+            )
         )
 
         variantes = list(variantes)
@@ -2457,12 +2521,16 @@ class CierreDiarioFlowView(
         # que tu formulario de inventario actual.
 
         variantes_obligatorias = set(
-        VarianteProducto.objects.filter(
-            activo=True,
-            producto__activo=True,
-            producto__controlar_inventario=True,
-        ).values_list("id", flat=True)
-    )
+            VarianteProducto.objects.filter(
+                activo=True,
+                producto__activo=True,
+                producto__controlar_inventario=True,
+            )
+            .exclude(
+                sucursales_deshabilitadas__sucursal=sucursal
+            )
+            .values_list("id", flat=True)
+        )
 
 
 
@@ -2654,10 +2722,13 @@ class POSSincronizarVentaView(
             existente = Venta.objects.filter(offline_uuid=identificador).first()
             if existente:
                 return self.responder_existente(existente, datos, request)
-            calculo = self.calcular_totales_pos({
-                "sucursal_id": sucursal.pk, "items": items,
-                "fecha": timezone.localtime(fecha).date(),
-            })
+            calculo = self.calcular_totales_pos(
+                {
+                    "sucursal_id": sucursal.pk, "items": items,
+                    "fecha": timezone.localtime(fecha).date(),
+                },
+                validar_disponibilidad_sucursal=False,
+            )
             for campo in ("subtotal", "descuento", "total"):
                 if Decimal(str(datos.get(campo))) != calculo[campo]:
                     raise ValidationError("Los importes cambiaron. Revisa esta venta pendiente.")
@@ -2748,6 +2819,189 @@ class POSSincronizarVentaView(
         venta.full_clean(validate_unique=False, validate_constraints=False)
         venta.save(update_fields=["efectivo", "tarjeta", "monto_recibido", "cambio", "updated_at"])
         return venta
+
+
+class DisponibilidadVariantesSucursalView(LoginRequiredMixin, View):
+    template_name = "ventas/disponibilidad_variantes.html"
+
+    def obtener_sucursales_administrables(self, request):
+        user = request.user
+        perfil = getattr(user, "perfil", None)
+        es_admin_global = user.is_superuser or getattr(perfil, "administracion", False)
+        empresas_admin = empresas_administrables(user)
+
+        if EMPRESA_ACTIVA in request.session:
+            empresa = empresa_activa(request)
+            if empresa is not None:
+                if not empresas_admin.filter(pk=empresa.pk).exists():
+                    raise PermissionDenied
+                return Sucursal.objects.filter(empresa=empresa).order_by("nombre")
+            if request.session[EMPRESA_ACTIVA] is not None:
+                raise PermissionDenied
+            if not es_admin_global:
+                raise PermissionDenied
+            return sucursales_del_usuario(user).filter(empresa__isnull=True).order_by("nombre")
+
+        if user.is_superuser:
+            return Sucursal.objects.all().order_by("nombre")
+        if not empresas_admin.exists() and not es_admin_global:
+            raise PermissionDenied
+        filtro = Q(empresa__in=empresas_admin)
+        if es_admin_global:
+            filtro |= Q(empresa__isnull=True, propietario=user) | Q(empresa__isnull=True, usuarios=user)
+        return Sucursal.objects.filter(filtro).distinct().order_by("nombre")
+
+    def get_variantes_configurables(self):
+        return (
+            VarianteProducto.objects
+            .filter(
+                activo=True,
+                producto__activo=True,
+            )
+            .filter(
+                Q(
+                    producto__registrar_venta_diaria=True,
+                    producto__tipo__in=["terminado", "ambos"],
+                )
+                | Q(producto__controlar_inventario=True)
+                | Q(producto__tipo="insumo")
+            )
+            .select_related("producto")
+            .order_by("producto__nombre", "nombre")
+        )
+
+    @staticmethod
+    def _parsear_ids(valores):
+        ids = set()
+        for valor in valores:
+            texto = str(valor).strip()
+            if texto.isascii() and texto.isdecimal():
+                ids.add(int(texto))
+        return ids
+
+    def _seleccionar_sucursal(self, request, sucursales):
+        sucursal_param = request.GET.get("sucursal")
+        if sucursal_param:
+            if not sucursal_param.isascii() or not sucursal_param.isdecimal():
+                raise Http404
+            return get_object_or_404(sucursales, pk=int(sucursal_param))
+
+        sucursal_activa_id = request.session.get("sucursal_activa_id")
+        if sucursal_activa_id:
+            activa = sucursales.filter(pk=sucursal_activa_id).first()
+            if activa:
+                return activa
+
+        return sucursales.filter(activa=True).first() or sucursales.first()
+
+    def get(self, request):
+        sucursales = self.obtener_sucursales_administrables(request)
+        sucursal_seleccionada = self._seleccionar_sucursal(request, sucursales)
+
+        deshabilitadas_ids = (
+            set(
+                VarianteSucursalDeshabilitada.objects.filter(
+                    sucursal=sucursal_seleccionada
+                ).values_list("variante_id", flat=True)
+            )
+            if sucursal_seleccionada
+            else set()
+        )
+
+        productos_map = {}
+        total_variantes = 0
+        total_habilitadas = 0
+
+        if sucursal_seleccionada:
+            for variante in self.get_variantes_configurables():
+                habilitada = variante.pk not in deshabilitadas_ids
+                total_variantes += 1
+                if habilitada:
+                    total_habilitadas += 1
+                grupo = productos_map.setdefault(
+                    variante.producto_id,
+                    {
+                        "producto": variante.producto,
+                        "variantes": [],
+                        "habilitadas": 0,
+                    },
+                )
+                grupo["variantes"].append({
+                    "id": variante.pk,
+                    "nombre": variante.nombre,
+                    "precio_venta": variante.precio_venta,
+                    "habilitada": habilitada,
+                })
+                if habilitada:
+                    grupo["habilitadas"] += 1
+
+        return render(
+            request,
+            self.template_name,
+            {
+                "sucursales": sucursales,
+                "sucursal_seleccionada": sucursal_seleccionada,
+                "productos_grupos": list(productos_map.values()),
+                "total_variantes": total_variantes,
+                "total_habilitadas": total_habilitadas,
+                "total_deshabilitadas": total_variantes - total_habilitadas,
+            },
+        )
+
+    def post(self, request):
+        sucursales = self.obtener_sucursales_administrables(request)
+        sucursal_param = request.POST.get("sucursal", "")
+        if not sucursal_param.isascii() or not sucursal_param.isdecimal():
+            raise Http404
+        sucursal = get_object_or_404(sucursales, pk=int(sucursal_param))
+
+        configurables_ids = set(
+            self.get_variantes_configurables().values_list("id", flat=True)
+        )
+        if "variantes_mostradas" in request.POST:
+            alcance_ids = (
+                self._parsear_ids(request.POST.getlist("variantes_mostradas"))
+                & configurables_ids
+            )
+        else:
+            alcance_ids = configurables_ids
+
+        habilitadas_ids = (
+            self._parsear_ids(request.POST.getlist("variantes_habilitadas"))
+            & alcance_ids
+        )
+        deshabilitadas_ids = alcance_ids - habilitadas_ids
+
+        with transaction.atomic():
+            if habilitadas_ids:
+                VarianteSucursalDeshabilitada.objects.filter(
+                    sucursal=sucursal,
+                    variante_id__in=habilitadas_ids,
+                ).delete()
+            if deshabilitadas_ids:
+                existentes = set(
+                    VarianteSucursalDeshabilitada.objects.filter(
+                        sucursal=sucursal,
+                        variante_id__in=deshabilitadas_ids,
+                    ).values_list("variante_id", flat=True)
+                )
+                nuevas = [
+                    VarianteSucursalDeshabilitada(sucursal=sucursal, variante_id=vid)
+                    for vid in (deshabilitadas_ids - existentes)
+                ]
+                if nuevas:
+                    VarianteSucursalDeshabilitada.objects.bulk_create(
+                        nuevas,
+                        ignore_conflicts=True,
+                    )
+
+        messages.success(
+            request,
+            f"Disponibilidad actualizada para {sucursal.nombre}.",
+        )
+        return redirect(
+            f"{reverse('ventas:disponibilidad_variantes')}?sucursal={sucursal.pk}"
+        )
 
 
 

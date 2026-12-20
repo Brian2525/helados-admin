@@ -48,7 +48,11 @@ def obtener_alertas_inventario(*, fecha, sucursales):
         for variante in variantes
     }
 
-    ids_variantes = set(variantes_por_id)
+    deshabilitadas_por_sucursal = {}
+    for sucursal_id, variante_id in VarianteProducto.objects.filter(
+        sucursales_deshabilitadas__sucursal__in=sucursales
+    ).values_list("sucursales_deshabilitadas__sucursal_id", "id"):
+        deshabilitadas_por_sucursal.setdefault(sucursal_id, set()).add(variante_id)
 
     alertas = []
 
@@ -109,12 +113,20 @@ def obtener_alertas_inventario(*, fecha, sucursales):
 
         resumen["sucursales_evaluadas"] += 1
 
+        deshabilitadas_sucursal = deshabilitadas_por_sucursal.get(sucursal.pk, set())
+        variantes_sucursal = {
+            vid: variante
+            for vid, variante in variantes_por_id.items()
+            if vid not in deshabilitadas_sucursal
+        }
+        ids_variantes_sucursal = set(variantes_sucursal)
+
         conteos = list(
             InventarioDiario.objects
             .filter(
                 sucursal=sucursal,
                 fecha=fecha,
-                variante_id__in=ids_variantes,
+                variante_id__in=ids_variantes_sucursal,
             )
             .select_related("usuario")
         )
@@ -143,7 +155,7 @@ def obtener_alertas_inventario(*, fecha, sucursales):
 
             continue
 
-        for variante_id, variante in variantes_por_id.items():
+        for variante_id, variante in variantes_sucursal.items():
 
             conteo = conteos_por_variante.get(
                 variante_id
