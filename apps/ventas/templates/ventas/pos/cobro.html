@@ -30,6 +30,12 @@
 <form method="post" id="form-cobro">
     {% csrf_token %}
     <input type="hidden" name="forma_pago" id="id_forma_pago" value="{{ form.forma_pago.value|default:'' }}">
+    <input type="hidden" name="operacion_uuid" id="id_operacion_uuid" value="{{ operacion_uuid }}">
+
+    <div id="error-cobro-online" class="hidden cobro-wrap pb-0" role="alert" aria-live="assertive">
+        <div id="error-cobro-online-texto"
+             class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-semibold text-red-700"></div>
+    </div>
 
     <!-- PRIMERA PANTALLA: resumen y métodos, juntos en iPad horizontal -->
     <div id="pantalla-metodos" class="cobro-wrap">
@@ -212,7 +218,52 @@
     const pantallaMetodos = document.getElementById("pantalla-metodos");
     const pantallaPersonalizado = document.getElementById("pantalla-personalizado");
     const btnCobrarPersonalizado = document.getElementById("btn-cobrar-personalizado");
+    const contenedorError = document.getElementById("error-cobro-online");
+    const textoError = document.getElementById("error-cobro-online-texto");
+    const textoOriginalContinuar = btnContinuar.textContent.trim();
+    const textoOriginalPersonalizado = btnCobrarPersonalizado.textContent.trim();
     let modoPersonalizado = false;
+    let procesando = false;
+
+    function mostrarErrorCobro(mensaje) {
+        if (!contenedorError || !textoError) return;
+        textoError.textContent = mensaje;
+        contenedorError.classList.remove("hidden");
+    }
+
+    function ocultarErrorCobro() {
+        if (!contenedorError || !textoError) return;
+        textoError.textContent = "";
+        contenedorError.classList.add("hidden");
+    }
+
+    function iniciarProcesamiento(botonActivo) {
+        procesando = true;
+        ocultarErrorCobro();
+        btnContinuar.disabled = true;
+        btnCobrarPersonalizado.disabled = true;
+        botonActivo.textContent = "Procesando…";
+        botonActivo.setAttribute("aria-busy", "true");
+        botonActivo.classList.add("opacity-75", "cursor-wait");
+    }
+
+    function restaurarTrasError(mensaje) {
+        procesando = false;
+        btnContinuar.textContent = textoOriginalContinuar;
+        btnCobrarPersonalizado.textContent = textoOriginalPersonalizado;
+        btnContinuar.removeAttribute("aria-busy");
+        btnCobrarPersonalizado.removeAttribute("aria-busy");
+        btnContinuar.classList.remove("opacity-75", "cursor-wait");
+        btnCobrarPersonalizado.classList.remove("opacity-75", "cursor-wait");
+        if (modoPersonalizado) {
+            calcularCambio();
+        } else if (inputFormaPago.value) {
+            activarCobro();
+        }
+        if (mensaje) {
+            mostrarErrorCobro(mensaje);
+        }
+    }
 
     function limpiarSeleccion() {
         document.querySelectorAll(".metodo-pago").forEach(function (btn) {
@@ -242,6 +293,8 @@
     }
 
     window.pagoExacto = function (boton) {
+        if (procesando) return;
+        ocultarErrorCobro();
         marcarBoton(boton);
         modoPersonalizado = false;
         inputFormaPago.value = "efectivo";
@@ -252,6 +305,8 @@
     };
 
     window.pagoPersonalizado = function (boton) {
+        if (procesando) return;
+        ocultarErrorCobro();
         marcarBoton(boton);
         modoPersonalizado = true;
         inputFormaPago.value = "efectivo";
@@ -265,6 +320,8 @@
     };
 
     window.volverMetodos = function () {
+        if (procesando) return;
+        ocultarErrorCobro();
         modoPersonalizado = false;
         pantallaPersonalizado.classList.add("hidden");
         pantallaMetodos.classList.remove("hidden");
@@ -277,12 +334,15 @@
     };
 
     window.montoRapido = function (monto) {
-        if (!inputMonto) return;
+        if (procesando || !inputMonto) return;
+        ocultarErrorCobro();
         inputMonto.value = Number(monto).toFixed(2);
         calcularCambio();
     };
 
     window.seleccionarMetodo = function (metodo, boton) {
+        if (procesando) return;
+        ocultarErrorCobro();
         marcarBoton(boton);
         modoPersonalizado = false;
         inputFormaPago.value = metodo;
@@ -314,16 +374,83 @@
         btnCobrarPersonalizado.disabled = false;
     }
 
-    if (inputMonto) inputMonto.addEventListener("input", calcularCambio);
+    if (inputMonto) {
+        inputMonto.addEventListener("input", function () {
+            if (procesando) return;
+            ocultarErrorCobro();
+            calcularCambio();
+        });
+    }
 
-    // Evita cobros duplicados o envíos sin una selección válida.
-    form.addEventListener("submit", function (event) {
+    // Evita cobros duplicados, muestra "Procesando…" y permite reintentar
+    // conservando el mismo operacion_uuid tras errores de red o servidor.
+    form.addEventListener("submit", async function (event) {
         const botonActivo = modoPersonalizado ? btnCobrarPersonalizado : btnContinuar;
-        if (!inputFormaPago.value || botonActivo.disabled) {
+        if (procesando || !inputFormaPago.value || botonActivo.disabled) {
             event.preventDefault();
             return;
         }
-        botonActivo.disabled = true;
+
+        if (typeof window.fetch !== "function" || typeof window.FormData !== "function") {
+            iniciarProcesamiento(botonActivo);
+            return;
+        }
+
+        event.preventDefault();
+        iniciarProcesamiento(botonActivo);
+
+        try {
+            const respuesta = await fetch(form.action || window.location.href, {
+                method: "POST",
+                body: new FormData(form),
+                headers: {
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Accept": "application/json",
+                },
+                credentials: "same-origin",
+            });
+
+            const contentType = respuesta.headers.get("content-type") || "";
+            if (contentType.includes("application/json")) {
+                const data = await respuesta.json();
+                if (respuesta.ok && data.ok && data.redirect_url) {
+                    window.location.assign(data.redirect_url);
+                    return;
+                }
+                if (data.redirect_url && !data.reintentable) {
+                    window.location.assign(data.redirect_url);
+                    return;
+                }
+                restaurarTrasError(
+                    data.error || "No se pudo completar el cobro. Intenta nuevamente."
+                );
+                return;
+            }
+
+            if (respuesta.redirected && respuesta.url) {
+                window.location.assign(respuesta.url);
+                return;
+            }
+
+            if (respuesta.status >= 500) {
+                restaurarTrasError(
+                    "Error del servidor al confirmar el cobro. Puedes reintentar sin duplicar la venta."
+                );
+                return;
+            }
+
+            restaurarTrasError("No se pudo completar el cobro. Intenta nuevamente.");
+        } catch (_error) {
+            restaurarTrasError(
+                "Sin respuesta del servidor. Revisa tu conexión y vuelve a intentar para recuperar o completar el cobro."
+            );
+        }
+    });
+
+    window.addEventListener("pageshow", function (event) {
+        if (event.persisted && procesando) {
+            restaurarTrasError("");
+        }
     });
 })();
 </script>
