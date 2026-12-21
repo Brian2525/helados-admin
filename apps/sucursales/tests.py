@@ -125,3 +125,74 @@ class SelectorEmpresaTests(TestCase):
         )
         self.assertContains(respuesta, "Sucursal Centro")
         self.assertNotContains(respuesta, "Sucursal Norte")
+
+
+class AdministracionEstructuraTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.finanzas = User.objects.create_user("solo_finanzas_estructura")
+        cls.finanzas.perfil.finanzas = True
+        cls.finanzas.perfil.save(update_fields=["finanzas"])
+        cls.administrador = User.objects.create_user("administrador_estructura")
+        cls.administrador.perfil.administracion = True
+        cls.administrador.perfil.save(update_fields=["administracion"])
+        cls.admin_empresa = User.objects.create_user("admin_empresa_estructura")
+        cls.superusuario = User.objects.create_superuser("super_estructura", "super_estructura@example.com", "clave")
+        cls.empresa_finanzas = Empresa.objects.create(nombre="Empresa previa finanzas", propietario=cls.finanzas)
+        cls.empresa_admin = Empresa.objects.create(nombre="Empresa administrada", propietario=cls.administrador)
+        EmpresaUsuario.objects.create(
+            empresa=cls.empresa_admin, usuario=cls.admin_empresa, rol=EmpresaUsuario.Rol.ADMINISTRADOR,
+        )
+
+    def activar_empresa(self, usuario, empresa):
+        self.client.force_login(usuario)
+        sesion = self.client.session
+        sesion["empresa_activa_id"] = empresa.pk
+        sesion.save()
+
+    def test_finanzas_no_crea_empresa_ni_sucursal_aunque_sea_propietario(self):
+        self.activar_empresa(self.finanzas, self.empresa_finanzas)
+        lista = self.client.get(reverse("sucursales:empresas"))
+        self.assertNotContains(lista, "Nueva empresa")
+        administracion = next((item for item in lista.context["sidebar_menu"] if item["titulo"] == "Administración"), None)
+        self.assertFalse(administracion and any(
+            opcion["titulo"] in ("Empresas", "Sucursales") for opcion in administracion["submenu"]
+        ))
+        empresas = Empresa.objects.count()
+        sucursales = Sucursal.objects.count()
+        for url, datos in (
+            (reverse("sucursales:empresa_create"), {"nombre": "Empresa indebida"}),
+            (reverse("sucursales:create"), {"nombre": "Sucursal indebida"}),
+        ):
+            self.assertEqual(self.client.get(url).status_code, 403)
+            self.assertEqual(self.client.post(url, datos).status_code, 403)
+        self.assertEqual(Empresa.objects.count(), empresas)
+        self.assertEqual(Sucursal.objects.count(), sucursales)
+
+    def test_administrador_puede_crear_empresa_y_administrar_sucursales(self):
+        self.activar_empresa(self.administrador, self.empresa_admin)
+        lista = self.client.get(reverse("sucursales:empresas"))
+        self.assertContains(lista, "Nueva empresa")
+        administracion = next(item for item in lista.context["sidebar_menu"] if item["titulo"] == "Administración")
+        self.assertIn("Empresas", [opcion["titulo"] for opcion in administracion["submenu"]])
+        self.assertEqual(self.client.get(reverse("sucursales:empresa_create")).status_code, 200)
+        self.assertEqual(self.client.post(reverse("sucursales:empresa_create"), {
+            "nombre": "Empresa autorizada",
+        }).status_code, 302)
+        self.assertTrue(Empresa.objects.filter(nombre="Empresa autorizada").exists())
+        self.assertEqual(self.client.get(reverse("sucursales:create")).status_code, 200)
+
+    def test_administrador_de_empresa_puede_gestionar_solo_su_empresa(self):
+        self.activar_empresa(self.admin_empresa, self.empresa_admin)
+        lista = self.client.get(reverse("sucursales:empresas"))
+        administracion = next(item for item in lista.context["sidebar_menu"] if item["titulo"] == "Administración")
+        self.assertIn("Empresas", [opcion["titulo"] for opcion in administracion["submenu"]])
+        self.assertEqual(self.client.get(reverse("sucursales:create")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("sucursales:empresa_create")).status_code, 403)
+        self.activar_empresa(self.admin_empresa, self.empresa_finanzas)
+        self.assertEqual(self.client.get(reverse("sucursales:create")).status_code, 403)
+
+    def test_superusuario_conserva_acceso(self):
+        self.activar_empresa(self.superusuario, self.empresa_admin)
+        self.assertEqual(self.client.get(reverse("sucursales:empresa_create")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("sucursales:create")).status_code, 200)

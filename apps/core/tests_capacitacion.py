@@ -16,12 +16,13 @@ from apps.core.models import GuiaCapacitacion
 class CapacitacionTests(TestCase):
     def setUp(self):
         self.vendedor = get_user_model().objects.create_user(username="vendedor_cap")
-        PerfilUsuario.objects.create(usuario=self.vendedor, ventas=True)
+        PerfilUsuario.objects.filter(usuario=self.vendedor).update(ventas=True)
         self.gastos = get_user_model().objects.create_user(username="gastos_cap")
-        PerfilUsuario.objects.create(usuario=self.gastos, gastos=True)
+        PerfilUsuario.objects.filter(usuario=self.gastos).update(gastos=True)
         self.administrador = get_user_model().objects.create_user(username="admin_cap")
-        PerfilUsuario.objects.create(usuario=self.administrador, administracion=True)
+        PerfilUsuario.objects.filter(usuario=self.administrador).update(administracion=True)
         self.sin_perfil = get_user_model().objects.create_user(username="sin_perfil_cap")
+        PerfilUsuario.objects.filter(usuario=self.sin_perfil).delete()
         self.url = reverse("capacitacion")
 
     def test_panel_y_navegacion_respetan_perfil(self):

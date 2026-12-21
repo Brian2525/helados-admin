@@ -3,6 +3,8 @@ from decimal import Decimal, InvalidOperation
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from apps.gastos.models import CategoriaGasto, Gasto, CajaChica, MovimientoCajaChica
+from apps.core.permissions import tiene_permiso_operacion
+from django.core.exceptions import PermissionDenied
 
 @transaction.atomic
 def registrar_gasto_caja_chica(
@@ -13,6 +15,11 @@ def registrar_gasto_caja_chica(
     descripcion,
     usuario
 ):
+    if not tiene_permiso_operacion(
+        usuario, sucursal=sucursal, modulos=("ventas", "finanzas")
+    ):
+        raise PermissionDenied("No tienes permiso para registrar gastos de caja chica.")
+
     monto = Decimal(str(monto))
 
     if monto <= 0 or monto != monto.quantize(Decimal("0.01")):
@@ -73,9 +80,13 @@ def ingresar_dinero_caja_chica(
     """
     Registra la apertura o reposición de caja chica.
 
-    Esta función debe ser utilizada solamente
-    desde una vista autorizada para administradores.
+    Exige permiso de reposición y acceso a la sucursal.
     """
+
+    if not tiene_permiso_operacion(
+        usuario, "gastos.puede_reponer_caja_chica", sucursal
+    ):
+        raise PermissionDenied("No tienes permiso para reponer caja chica.")
 
     try:
         monto = Decimal(str(monto))

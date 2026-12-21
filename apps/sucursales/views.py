@@ -25,7 +25,8 @@ from django.contrib import messages
 from django.shortcuts import render, redirect, get_object_or_404
 
 
-from apps.core.mixins import SucursalPermissionMixin, SucursalActivaMixin
+from apps.core.mixins import SucursalPermissionMixin, SucursalActivaMixin, ModulePermissionMixin
+from apps.usuarios.models import EmpresaUsuario
 
 
 class EmpresaListView(LoginRequiredMixin, ListView):
@@ -35,9 +36,18 @@ class EmpresaListView(LoginRequiredMixin, ListView):
     def get_queryset(self):
         return empresas_administrables(self.request.user).order_by("nombre", "pk")
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        perfil = getattr(self.request.user, "perfil", None)
+        context["puede_crear_empresa"] = (
+            self.request.user.is_superuser or getattr(perfil, "administracion", False)
+        )
+        return context
 
-class EmpresaCreateView(LoginRequiredMixin, CreateView):
+
+class EmpresaCreateView(ModulePermissionMixin, LoginRequiredMixin, CreateView):
     model = Empresa
+    module_permission = "administracion"
     fields = ["nombre"]
     template_name = "sucursales/empresa_form.html"
     success_url = reverse_lazy("sucursales:empresas")
@@ -87,11 +97,19 @@ class AdministrarSucursalesMixin(LoginRequiredMixin):
     def dispatch(self, request, *args, **kwargs):
         if request.user.is_authenticated:
             self.empresa = empresa_activa(request)
+            perfil = getattr(request.user, "perfil", None)
+            administrador = request.user.is_superuser or getattr(perfil, "administracion", False)
             if self.empresa:
-                permitido = empresas_administrables(request.user).filter(pk=self.empresa.pk).exists()
+                administrador_empresa = EmpresaUsuario.objects.filter(
+                    empresa=self.empresa,
+                    usuario=request.user,
+                    rol=EmpresaUsuario.Rol.ADMINISTRADOR,
+                ).exists()
+                permitido = (administrador or administrador_empresa) and empresas_administrables(
+                    request.user
+                ).filter(pk=self.empresa.pk).exists()
             else:
-                perfil = getattr(request.user, "perfil", None)
-                permitido = request.user.is_superuser or getattr(perfil, "administracion", False)
+                permitido = administrador
             if not permitido:
                 raise PermissionDenied
         return super().dispatch(request, *args, **kwargs)

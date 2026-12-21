@@ -4,7 +4,7 @@
 <div class="mx-auto max-w-5xl space-y-5">
     <div class="flex flex-wrap items-center justify-between gap-3">
         <h1 class="text-2xl font-bold text-slate-900">Empresas</h1>
-        <a href="{% url 'sucursales:empresa_create' %}" class="rounded-lg bg-sky-700 px-4 py-2 text-white">Nueva empresa</a>
+        {% if puede_crear_empresa %}<a href="{% url 'sucursales:empresa_create' %}" class="rounded-lg bg-sky-700 px-4 py-2 text-white">Nueva empresa</a>{% endif %}
     </div>
     <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
         <table class="min-w-full text-sm">

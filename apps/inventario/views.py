@@ -69,6 +69,7 @@ from apps.core.mixins import (
     ModulePermissionMixin,
     SucursalActivaMixin,
     SucursalPermissionMixin,
+    PermisoOperacionSucursalMixin,
 )
 from .services import (
     consumo_teorico_periodo,
@@ -1085,8 +1086,9 @@ class MovimientoInventarioCatalogoView(
         return context
 
 
-class RecepcionMercanciaListView(MovimientoInventarioCatalogoView):
+class RecepcionMercanciaListView(PermisoOperacionSucursalMixin, MovimientoInventarioCatalogoView):
     template_name = "inventario/recepcion_list.html"
+    modulos_operacion = ("ventas", "inventario", "supervisor")
 
 
 class MermaListView(MovimientoInventarioCatalogoView):
@@ -1135,11 +1137,12 @@ class MovimientoInventarioConSaldoView(
         return redirect(self.success_url)
 
 
-class RecepcionMercanciaCreateView(MovimientoInventarioConSaldoView):
+class RecepcionMercanciaCreateView(PermisoOperacionSucursalMixin, MovimientoInventarioConSaldoView):
     template_name = "inventario/recepcion_form.html"
     form_class = RecepcionMercanciaForm
     success_url = "inventario:recepcion_list"
     mensaje_movimiento = "Se recibieron {cantidad} de {variante}."
+    modulos_operacion = ("ventas", "inventario", "supervisor")
 
     def form_valid(self, form):
         movimiento = registrar_entrada_inventario(

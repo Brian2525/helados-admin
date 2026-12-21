@@ -1,4 +1,5 @@
 from django.urls import reverse
+from apps.usuarios.models import EmpresaUsuario
 from apps.sucursales.acceso import (
     EMPRESA_ACTIVA,
     empresa_activa,
@@ -126,8 +127,19 @@ def sidebar_menu(request):
         
                 
 
-    administracion = [{"titulo": "Empresas", "url": reverse("sucursales:empresas")}]
-    if administra_empresa or (empresa is None and (request.user.is_superuser or getattr(perfil, "administracion", False))):
+    administrador_global = request.user.is_superuser or getattr(perfil, "administracion", False)
+    administra_por_membresia = EmpresaUsuario.objects.filter(
+        usuario=request.user, rol=EmpresaUsuario.Rol.ADMINISTRADOR,
+    ).exists()
+    administracion = []
+    if administrador_global or administra_por_membresia:
+        administracion.append({"titulo": "Empresas", "url": reverse("sucursales:empresas")})
+    administra_sucursales = administra_empresa and (
+        administrador_global or EmpresaUsuario.objects.filter(
+            usuario=request.user, empresa=empresa, rol=EmpresaUsuario.Rol.ADMINISTRADOR,
+        ).exists()
+    )
+    if administra_sucursales or (empresa is None and administrador_global):
         administracion.append({"titulo": "Sucursales", "url": reverse("sucursales:list")})
     if (
         administra_empresa
@@ -137,7 +149,8 @@ def sidebar_menu(request):
         administracion.append({"titulo": "Variantes por sucursal", "url": reverse("ventas:disponibilidad_variantes")})
     if administra_empresa and not (request.user.is_superuser or getattr(perfil, "finanzas", False) or getattr(perfil, "gastos", False)):
         administracion.append({"titulo": "Categorías de gastos", "url": reverse("gastos:categoria_list")})
-    menu.append({"titulo": "Administración", "submenu": administracion})
+    if administracion:
+        menu.append({"titulo": "Administración", "submenu": administracion})
 
 
 

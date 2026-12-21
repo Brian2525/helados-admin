@@ -105,6 +105,8 @@ class ExistenciasActualesTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.usuario = User.objects.create_user(username="inventario")
+        cls.usuario.perfil.ventas = True
+        cls.usuario.perfil.save(update_fields=["ventas"])
         cls.centro = Sucursal.objects.create(nombre="Centro")
         cls.norte = Sucursal.objects.create(nombre="Norte")
         cls.sin_corte = Sucursal.objects.create(nombre="Sucursal sin corte")
