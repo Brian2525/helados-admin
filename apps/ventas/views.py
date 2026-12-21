@@ -950,6 +950,7 @@ class POSNuevaVentaView(
         for producto in productos:
 
             variantes = []
+            envases_tarjeta = {}
 
             for variante in producto.variantes_pos:
 
@@ -964,13 +965,16 @@ class POSNuevaVentaView(
                             continue
                         fila = existencias.get(insumo.pk)
                         cantidad = fila["cantidad_teorica"] if fila is not None else None
+                        existencia_insumo = (
+                            formatear_existencia(cantidad, insumo.unidad_medida)
+                            if cantidad is not None else f"No disponible ({insumo.get_unidad_medida_display()})"
+                        )
                         insumos_receta.append({
                             "nombre": f"{insumo.producto.nombre} · {insumo.nombre}",
-                            "existencia": (
-                                formatear_existencia(cantidad, insumo.unidad_medida)
-                                if cantidad is not None else f"No disponible ({insumo.get_unidad_medida_display()})"
-                            ),
+                            "existencia": existencia_insumo,
                         })
+                        if not producto.controlar_inventario and insumo.pk not in envases_tarjeta:
+                            envases_tarjeta[insumo.pk] = f"{insumo.nombre}: {existencia_insumo}"
 
                 for config in variante.modificadores_pos:
 
@@ -1031,6 +1035,7 @@ class POSNuevaVentaView(
                 "variantes": variantes,
 
                 "existencia": self.etiqueta_existencia_producto(producto, variantes, existencias),
+                "envases_tarjeta": list(envases_tarjeta.values()),
 
             }
 
@@ -1115,7 +1120,14 @@ class POSNuevaVentaView(
             request,
             self.template_name,
             {
-                "tarjetas_pos": [(producto, catalogo[str(producto.pk)]["existencia"], catalogo[str(producto.pk)]["variantes"]) for producto in productos],
+                "tarjetas_pos": [
+                    (
+                        producto,
+                        catalogo[str(producto.pk)]["existencia"],
+                        catalogo[str(producto.pk)]["envases_tarjeta"],
+                    )
+                    for producto in productos
+                ],
                 "catalogo_pos": catalogo,
                 "promociones_pos": promociones_pos,
                 "pos_usuario_id": request.user.pk,

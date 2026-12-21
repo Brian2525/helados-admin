@@ -74,7 +74,7 @@
 
             <!-- MOSAICO DE PRODUCTOS -->
             <div class="pos-productos">
-                {% for producto, existencia, variantes in tarjetas_pos %}
+                {% for producto, existencia, envases in tarjetas_pos %}
                     <button type="button"
                             class="bg-white border border-gray-200 rounded-xl overflow-hidden shadow-sm hover:shadow-md hover:border-blue-400 active:scale-95 transition text-left touch-manipulation"
                             onclick="abrirProducto({{ producto.id }})">
@@ -90,12 +90,11 @@
                             <div class="pos-producto-nombre font-bold text-gray-900">{{ producto.nombre }}</div>
                             {% if existencia %}
                                 <span class="pos-existencia" title="Existencia teórica al abrir el catálogo">{{ existencia }}</span>
-                            {% endif %}
-                            {% for variante in variantes %}
-                                {% for insumo in variante.insumos_receta %}
-                                    <div class="text-xs text-gray-600 mt-1">{% if variantes|length > 1 %}{{ variante.nombre }} · {% endif %}{{ insumo.nombre }}: {{ insumo.existencia }}</div>
+                            {% elif envases %}
+                                {% for envase in envases %}
+                                    <span class="pos-existencia" title="Existencia teórica de envase al abrir el catálogo">{{ envase }}</span>
                                 {% endfor %}
-                            {% endfor %}
+                            {% endif %}
                             <div class="text-xs text-gray-500 mt-1">
                                 {{ producto.variantes_pos|length }}
                                 {% if producto.variantes_pos|length == 1 %}opción{% else %}opciones{% endif %}
