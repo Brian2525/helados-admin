@@ -129,6 +129,12 @@ def sidebar_menu(request):
     administracion = [{"titulo": "Empresas", "url": reverse("sucursales:empresas")}]
     if administra_empresa or (empresa is None and (request.user.is_superuser or getattr(perfil, "administracion", False))):
         administracion.append({"titulo": "Sucursales", "url": reverse("sucursales:list")})
+    if (
+        administra_empresa
+        or (empresa is None and EMPRESA_ACTIVA not in request.session and empresas_administrables(request.user).exists())
+        or (empresa is None and (request.user.is_superuser or getattr(perfil, "administracion", False)))
+    ):
+        administracion.append({"titulo": "Variantes por sucursal", "url": reverse("ventas:disponibilidad_variantes")})
     if administra_empresa and not (request.user.is_superuser or getattr(perfil, "finanzas", False) or getattr(perfil, "gastos", False)):
         administracion.append({"titulo": "Categorías de gastos", "url": reverse("gastos:categoria_list")})
     menu.append({"titulo": "Administración", "submenu": administracion})

@@ -457,10 +457,10 @@ class MovimientoInventarioPOSForm(forms.ModelForm):
             }),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, sucursal=None, **kwargs):
         super().__init__(*args, **kwargs)
 
-        self.fields["variante"].queryset = (
+        variantes = (
             VarianteProducto.objects
             .filter(
                 activo=True,
@@ -470,6 +470,10 @@ class MovimientoInventarioPOSForm(forms.ModelForm):
             .select_related("producto")
             .order_by("producto__nombre", "nombre")
         )
+        if sucursal is not None:
+            variantes = variantes.exclude(sucursales_deshabilitadas__sucursal=sucursal)
+
+        self.fields["variante"].queryset = variantes
 
         self.fields["variante"].empty_label = (
             "Selecciona una variante con control de inventario"

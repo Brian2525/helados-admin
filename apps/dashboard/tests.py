@@ -294,6 +294,29 @@ class VentasHoyTests(TestCase):
         respuesta = self.client.get(reverse("inicio"), HTTP_USER_AGENT="Mozilla/5.0 (Linux; Android 14; Mobile)")
         self.assertRedirects(respuesta, reverse("ventas:pos_nueva_venta"), fetch_redirect_response=False)
 
+    def test_ipad_muestra_dashboard_normal_en_lugar_de_ventas_hoy(self):
+        agente_ipad = {
+            "HTTP_USER_AGENT": "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        }
+        self.client.force_login(self.admin)
+        self.assertRedirects(self.client.get(reverse("inicio"), **agente_ipad), reverse("dashboard:home"), fetch_redirect_response=False)
+        self.assertEqual(self.client.get(reverse("dashboard:home"), **agente_ipad).status_code, 200)
+        self.assertRedirects(self.client.get(self.url, **agente_ipad), reverse("dashboard:home"), fetch_redirect_response=False)
+
+        sin_admin = User.objects.create_user(username="sin_admin_ipad")
+        PerfilUsuario.objects.create(usuario=sin_admin, administracion=False)
+        self.client.force_login(sin_admin)
+        self.assertEqual(self.client.get(self.url, **agente_ipad).status_code, 403)
+
+        self.client.force_login(self.admin)
+        agente_iphone = {
+            "HTTP_USER_AGENT": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        }
+        iphone_hoy = self.client.get(self.url, **agente_iphone)
+        self.assertEqual(iphone_hoy.status_code, 200)
+        self.assertNotContains(iphone_hoy, "navigator.platform==='MacIntel'")
+        self.assertContains(iphone_hoy, "!/iPhone|iPod|Android|Mobile/i.test(navigator.userAgent)")
+
     def test_menu_inferior_navegacion_y_opcion_activa(self):
         self.client.force_login(self.admin)
         esperados = [

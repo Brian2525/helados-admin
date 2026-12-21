@@ -448,6 +448,9 @@ def existencia_teorica_diaria(
             producto__activo=True,
             producto__controlar_inventario=True,
         )
+        .exclude(
+            sucursales_deshabilitadas__sucursal=sucursal
+        )
         .select_related("producto")
         .order_by(
             "producto__nombre",

@@ -1,5 +1,11 @@
 from django.contrib import admin
-from .models import ResumenSemanal, Venta, VentaDetalle, VentaDiaria
+from .models import (
+    ResumenSemanal,
+    VarianteSucursalDeshabilitada,
+    Venta,
+    VentaDetalle,
+    VentaDiaria,
+)
 
 
 
@@ -113,7 +119,19 @@ class ResumenSemanalAdmin(admin.ModelAdmin):
 
 
 
+class VarianteSucursalDeshabilitadaAdmin(admin.ModelAdmin):
+    list_display = ("sucursal", "variante", "created_at")
+    list_filter = ("sucursal",)
+    search_fields = (
+        "sucursal__nombre",
+        "variante__nombre",
+        "variante__producto__nombre",
+    )
+    list_select_related = ("sucursal", "variante", "variante__producto")
+
+
 admin.site.register(VentaDetalle, VentaDetalleAdmin)
 admin.site.register(ResumenSemanal, ResumenSemanalAdmin)
 admin.site.register(Venta, VentaAdmin)
 admin.site.register(VentaDiaria,VentaDiariaAdmin)
+admin.site.register(VarianteSucursalDeshabilitada, VarianteSucursalDeshabilitadaAdmin)

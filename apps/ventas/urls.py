@@ -29,6 +29,7 @@ from .views import (
     pos_service_worker,
     POSManifestView,
     POSSincronizarVentaView,
+    DisponibilidadVariantesSucursalView,
 
     #Reportes
     ReporteCierreDiarioView,
@@ -78,6 +79,7 @@ urlpatterns = [
     path("pos/cortes/<int:corte_id>/verificar/", VerificarCorteAutomaticoView.as_view(), name="verificar_corte_automatico"),
     path("pos/calcular-promociones/",POSCalcularPromocionesView.as_view(),name="pos_calcular_promociones",
 ),
+    path("pos/disponibilidad/", DisponibilidadVariantesSucursalView.as_view(), name="disponibilidad_variantes"),
 
 
     #Reportes
