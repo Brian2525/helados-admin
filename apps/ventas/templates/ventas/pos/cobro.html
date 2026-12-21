@@ -48,10 +48,7 @@
                 <h1 class="text-xl font-bold leading-tight text-gray-900">Cobro</h1>
                 <p class="cobro-header-subtitle text-xs text-gray-500">Selecciona el método de pago</p>
             </div>
-            <button type="submit" id="btn-continuar" disabled
-                    class="rounded-lg bg-gray-300 px-5 py-2 text-sm font-bold text-white cursor-not-allowed transition min-h-[42px]">
-                Cobrar →
-            </button>
+            <div aria-hidden="true"></div>
         </header>
 
         {{ form.non_field_errors }}
@@ -163,6 +160,13 @@
                         </button>
                     </div>
                 </div>
+
+                <div class="mt-4">
+                    <button type="submit" id="btn-continuar" disabled
+                            class="w-full min-h-[48px] rounded-xl bg-gray-300 px-5 py-3 text-base font-bold text-white cursor-not-allowed transition">
+                        Cobrar →
+                    </button>
+                </div>
             </section>
         </div>
     </div>
@@ -197,7 +201,7 @@
 
             <div id="resultado-cambio" class="hidden mb-3 rounded-xl p-3 text-center" role="status" aria-live="polite"></div>
             <button type="submit" id="btn-cobrar-personalizado" disabled
-                    class="w-full min-h-[48px] rounded-xl bg-gray-900 p-3 text-base font-bold text-white disabled:cursor-not-allowed disabled:bg-gray-300">
+                    class="w-full min-h-[48px] rounded-xl bg-green-600 hover:bg-green-700 p-3 text-base font-bold text-white transition disabled:cursor-not-allowed disabled:bg-gray-300 disabled:hover:bg-gray-300">
                 Cobrar ${{ total|floatformat:2 }}
             </button>
         </div>
@@ -283,13 +287,13 @@
     function activarCobro() {
         btnContinuar.disabled = false;
         btnContinuar.classList.remove("bg-gray-300", "cursor-not-allowed");
-        btnContinuar.classList.add("bg-gray-900", "hover:bg-black");
+        btnContinuar.classList.add("bg-green-600", "hover:bg-green-700");
     }
 
     function desactivarCobro() {
         btnContinuar.disabled = true;
         btnContinuar.classList.add("bg-gray-300", "cursor-not-allowed");
-        btnContinuar.classList.remove("bg-gray-900", "hover:bg-black");
+        btnContinuar.classList.remove("bg-green-600", "hover:bg-green-700");
     }
 
     window.pagoExacto = function (boton) {
