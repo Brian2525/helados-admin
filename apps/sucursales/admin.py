@@ -4,9 +4,9 @@ from .models import Sucursal, Empresa
 # Register your models here.
 
 class SucursalAdmin(admin.ModelAdmin):
-    list_display = ("nombre", "empresa", "propietario")
+    list_display = ("nombre", "tipo", "empresa", "propietario")
     search_fields = ("nombre", "empresa__nombre", "propietario__username")
-    list_filter = ("empresa", "propietario")
+    list_filter = ("tipo", "empresa", "propietario")
 
 class EmpresaAdmin(admin.ModelAdmin):
     list_display = ("nombre", "propietario")

@@ -5,6 +5,7 @@ from django.utils import timezone
 from django.db import transaction
 
 from apps.sucursales.models import Sucursal
+from apps.sucursales.acceso import sucursales_operativas
 from apps.ventas.models import CorteCaja
 from django.contrib.auth import get_user_model
 
@@ -31,9 +32,7 @@ class Command(BaseCommand):
             username="sistema_cierres"
         )
 
-        sucursales = Sucursal.objects.filter(
-            activa=True
-        )
+        sucursales = sucursales_operativas(Sucursal.objects.all())
 
         creados = 0
         existentes = 0

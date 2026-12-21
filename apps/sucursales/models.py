@@ -22,6 +22,11 @@ class Empresa(models.Model):
 
 
 class Sucursal(models.Model):
+    class Tipo(models.TextChoices):
+        OPERATIVA = "OPERATIVA", "Operativa"
+        ADMINISTRATIVA = "ADMINISTRATIVA", "Administrativa"
+
+    tipo = models.CharField(max_length=14, choices=Tipo.choices, default=Tipo.OPERATIVA)
 
     empresa = models.ForeignKey(
         Empresa,

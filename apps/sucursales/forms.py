@@ -10,6 +10,7 @@ class SucursalForm(TailwindModelForm):
         model = Sucursal
         fields = [
             "nombre",
+            "tipo",
             "direccion",
             "telefono",
             "responsable",

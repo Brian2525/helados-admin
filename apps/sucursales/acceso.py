@@ -55,3 +55,8 @@ def sucursales_en_contexto(request):
             return sucursales.none()
         sucursales = sucursales.filter(empresa=empresa)
     return sucursales
+
+
+def sucursales_operativas(sucursales):
+    """Restringe un queryset ya autorizado a sucursales operativas activas."""
+    return sucursales.filter(tipo=Sucursal.Tipo.OPERATIVA, activa=True)

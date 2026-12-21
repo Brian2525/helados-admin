@@ -2,6 +2,7 @@
 from django.utils import timezone
 
 from apps.sucursales.models import Sucursal
+from apps.sucursales.acceso import sucursales_operativas
 from apps.inventario.models import (
     VarianteProducto,
     InventarioDiario,
@@ -30,9 +31,8 @@ def obtener_alertas_inventario(*, fecha, sucursales):
             ),
         }
 
-    sucursales = Sucursal.objects.filter(
-        activa=True,
-        pk__in=sucursales,
+    sucursales = sucursales_operativas(
+        Sucursal.objects.filter(pk__in=sucursales)
     ).order_by("nombre")
 
     variantes = list(

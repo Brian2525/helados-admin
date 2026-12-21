@@ -5,6 +5,25 @@ from django.urls import reverse
 from apps.usuarios.models import EmpresaUsuario
 
 from .models import Empresa, Sucursal
+from .acceso import sucursales_operativas
+
+
+class TipoSucursalTests(TestCase):
+    def test_filtro_operativo_conserva_empresa_y_permisos_del_queryset(self):
+        usuario = User.objects.create_user("tipo_usuario")
+        otra = User.objects.create_user("tipo_otra")
+        empresa = Empresa.objects.create(nombre="Empresa tipo", propietario=usuario)
+        ajena = Empresa.objects.create(nombre="Ajena tipo", propietario=otra)
+        operativa = Sucursal.objects.create(nombre="Operativa", empresa=empresa)
+        Sucursal.objects.create(nombre="Admin", empresa=empresa, tipo=Sucursal.Tipo.ADMINISTRATIVA)
+        Sucursal.objects.create(nombre="Inactiva", empresa=empresa, activa=False)
+        Sucursal.objects.create(nombre="Ajena", empresa=ajena)
+
+        self.assertEqual(operativa.tipo, Sucursal.Tipo.OPERATIVA)
+        self.assertEqual(
+            list(sucursales_operativas(Sucursal.objects.filter(empresa=empresa))),
+            [operativa],
+        )
 
 
 class SelectorEmpresaTests(TestCase):

@@ -61,6 +61,7 @@ from .forms import (
 )
 from .models import Producto, VarianteProducto, InventarioDiario, Receta, MovimientoInventario, InventarioInicialAutorizado, InventarioInicialDetalle
 from apps.sucursales.models import Sucursal
+from apps.sucursales.acceso import sucursales_operativas
 from apps.ventas.models import CierreDiario
 from apps.core.mixins import (
     SucursalQuerysetMixin,
@@ -294,7 +295,7 @@ class InventarioDiarioView(SucursalPermissionMixin, LoginRequiredMixin, View):
     template_name = "inventario/inventario_diario/" "inventario_form.html"
 
     def get_sucursales(self):
-        return self.get_sucursales_usuario()
+        return sucursales_operativas(self.get_sucursales_usuario())
 
     def get_variantes_inventario(self):
 
@@ -1170,6 +1171,14 @@ class CierreInventarioView(
 
     template_name = "inventario/cierre_inventario.html"
 
+    def dispatch(self, request, *args, **kwargs):
+        sucursal_id = request.session.get(self.session_key)
+        if sucursal_id and not sucursales_operativas(
+            self.get_sucursales_usuario()
+        ).filter(pk=sucursal_id).exists():
+            raise PermissionDenied
+        return super().dispatch(request, *args, **kwargs)
+
     def get_fecha(self):
         return timezone.localdate()
 
@@ -2009,9 +2018,8 @@ class AlertasInventarioPOSView(
             fecha = fecha_default
 
         # SUCURSALES AUTORIZADAS
-        sucursales = Sucursal.objects.filter(
-            pk__in=self.get_sucursales_usuario(),
-            activa=True,
+        sucursales = sucursales_operativas(
+            self.get_sucursales_usuario()
         ).order_by("nombre")
 
         # SUCURSAL SELECCIONADA
