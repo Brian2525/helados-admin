@@ -21,7 +21,7 @@ from apps.compras.queries_recomendacion import resumen_recomendaciones, tablas_r
 from django.core.exceptions import PermissionDenied
 from django.http import HttpResponseBadRequest
 from django.shortcuts import render, redirect
-from apps.core.mobile import es_navegador_movil
+from apps.core.mobile import es_ipad, es_navegador_movil
 
 
 class VentasHoyView(ModulePermissionMixin, SucursalPermissionMixin, LoginRequiredMixin, TemplateView):
@@ -98,6 +98,9 @@ class VentasHoyView(ModulePermissionMixin, SucursalPermissionMixin, LoginRequire
         return productos, total_unidades
 
     def get(self, request, *args, **kwargs):
+        if es_ipad(request) and request.GET.get("fragmento") != "1":
+            return redirect("dashboard:home")
+
         seccion = request.GET.get("seccion") or "resumen"
         if seccion not in self.SECCIONES:
             seccion = "resumen"
