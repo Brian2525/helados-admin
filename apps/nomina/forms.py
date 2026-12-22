@@ -20,6 +20,7 @@ class EmpleadoForm(TailwindModelForm):
 
         widgets = {
             "fecha_ingreso": forms.DateInput(
+                format="%Y-%m-%d",
                 attrs={"type": "date"}
             )
         }

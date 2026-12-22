@@ -1,4 +1,5 @@
 from django.db import models
+from django.conf import settings
 
 from apps.sucursales.models import Sucursal
 from apps.gastos.models import Gasto, CategoriaGasto
@@ -7,6 +8,13 @@ from apps.gastos.models import Gasto, CategoriaGasto
 
 
 class Empleado(models.Model):
+    usuario = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="empleado",
+    )
     
 
     TIPO_NOMINA = [

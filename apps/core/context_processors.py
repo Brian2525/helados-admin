@@ -134,6 +134,7 @@ def sidebar_menu(request):
     administracion = []
     if administrador_global or administra_por_membresia:
         administracion.append({"titulo": "Empresas", "url": reverse("sucursales:empresas")})
+        administracion.append({"titulo": "Usuarios", "url": reverse("usuarios:lista")})
     administra_sucursales = administra_empresa and (
         administrador_global or EmpresaUsuario.objects.filter(
             usuario=request.user, empresa=empresa, rol=EmpresaUsuario.Rol.ADMINISTRADOR,

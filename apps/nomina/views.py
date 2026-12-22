@@ -37,11 +37,12 @@ class EmpleadoListView(ModulePermissionMixin,SucursalQuerysetMixin,LoginRequired
     module_permission = "administracion"
 
 
-class EmpleadoCreateView( SucursalQuerysetMixin, SucursalFormMixin, LoginRequiredMixin, CreateView):
+class EmpleadoCreateView(ModulePermissionMixin, SucursalQuerysetMixin, SucursalFormMixin, LoginRequiredMixin, CreateView):
 
     model = Empleado
 
     form_class = EmpleadoForm
+    module_permission = "administracion"
 
     template_name = "nomina/empleado_form.html"
 

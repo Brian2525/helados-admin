@@ -1,0 +1,39 @@
+{% extends "core/base_dashboard.html" %}
+
+{% block title %}Usuarios{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-5xl space-y-5">
+    <div class="flex items-center justify-between gap-3">
+        <h1 class="text-2xl font-bold">Usuarios</h1>
+        <a class="rounded-lg bg-sky-700 px-4 py-2 text-white" href="{% url 'usuarios:nuevo' %}">Nuevo usuario</a>
+    </div>
+    <form method="get" class="rounded-lg bg-white p-4">
+        <label for="empresa" class="mr-2 font-medium">Empresa</label>
+        <select id="empresa" name="empresa" onchange="this.form.submit()">
+            {% for empresa in empresas %}
+                <option value="{{ empresa.pk }}" {% if empresa == empresa_seleccionada %}selected{% endif %}>{{ empresa.nombre }}</option>
+            {% endfor %}
+        </select>
+        <button type="submit" class="ml-2 text-sky-700">Ver</button>
+    </form>
+    <div class="rounded-lg bg-white p-4">
+        <ul class="divide-y">
+            {% for usuario in usuarios %}
+                <li class="flex items-center justify-between gap-3 py-3">
+                    <span>
+                        <strong>{{ usuario.username }}</strong>{% if not usuario.is_active %} · Inactivo{% endif %}
+                        <span class="block text-sm text-slate-600">
+                            Sucursales: {% for sucursal in usuario.sucursales_visibles %}{% if not forloop.first %}, {% endif %}{{ sucursal.nombre }}{% empty %}sin acceso{% endfor %}
+                            {% if usuario.acceso_total_sucursales %}(acceso por administración o superusuario){% endif %}
+                        </span>
+                    </span>
+                    <a class="text-sky-700" href="{% url 'usuarios:editar' empresa_seleccionada.pk usuario.pk %}">Editar</a>
+                </li>
+            {% empty %}
+                <li class="py-3 text-slate-600">No hay cuentas asignadas a esta empresa.</li>
+            {% endfor %}
+        </ul>
+    </div>
+</div>
+{% endblock %}

@@ -31,6 +31,7 @@ urlpatterns = [
     path('capacitacion/<slug:slug>/', capacitacion, name='capacitacion_guia'),
     path('accounts/', include("django.contrib.auth.urls")),
     path('sucursales/', include('apps.sucursales.urls', namespace='sucursales')),
+    path('usuarios/', include('apps.usuarios.urls', namespace='usuarios')),
     path('gastos/', include('apps.gastos.urls', namespace='gastos')),
     path('ventas/', include('apps.ventas.urls')),
     path('servicios/', include('apps.servicios.urls')),
