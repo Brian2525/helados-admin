@@ -1,8 +1,10 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
+import json
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
+from django.contrib.staticfiles import finders
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -579,3 +581,141 @@ class VentasHoyTests(TestCase):
         sesion.save()
         suc_vacia = self.client.get(self.url, {"seccion": "sucursales"})
         self.assertContains(suc_vacia, "No hay sucursales disponibles para consultar.")
+
+    def test_estaticos_chartjs_locales_y_licencia(self):
+        chart_path = finders.find("core/vendor/chartjs/chart.umd.min.js")
+        license_path = finders.find("core/vendor/chartjs/LICENSE.md")
+        helper_path = finders.find("core/js/erp_charts.js")
+        self.assertIsNotNone(chart_path)
+        self.assertIsNotNone(license_path)
+        self.assertIsNotNone(helper_path)
+        with open(license_path, encoding="utf-8") as archivo:
+            self.assertIn("MIT License", archivo.read())
+
+        self.client.force_login(self.admin)
+        respuesta = self.client.get(self.url)
+        self.assertContains(respuesta, "/static/core/vendor/chartjs/chart.umd.min.js")
+        self.assertContains(respuesta, "/static/core/js/erp_charts.js")
+        self.assertNotContains(respuesta, "jsdelivr")
+        self.assertNotContains(respuesta, "cdnjs")
+        self.assertNotContains(respuesta, "unpkg")
+
+        for seccion in ("sucursales", "transacciones"):
+            resp_sec = self.client.get(self.url, {"seccion": seccion})
+            self.assertNotContains(resp_sec, "chart.umd.min.js")
+            self.assertNotContains(resp_sec, "erp_charts.js")
+
+    def test_graficas_sucursal_y_horas_reales_zona_horaria_y_exclusion_anuladas(self):
+        self.client.force_login(self.admin)
+        tz = timezone.get_current_timezone()
+        ahora_fijo = timezone.make_aware(datetime(2026, 12, 21, 14, 35, 0), tz)
+
+        # Ventas confirmadas en distintas horas (incluyendo madrugada 00:15 local = 06:15 UTC)
+        self.venta(self.centro, "45.50", fecha=timezone.make_aware(datetime(2026, 12, 21, 0, 15, 0), tz))
+        self.venta(self.centro, "80.00", fecha=timezone.make_aware(datetime(2026, 12, 21, 9, 10, 0), tz))
+        self.venta(self.centro, "20.25", metodo="tarjeta", fecha=timezone.make_aware(datetime(2026, 12, 21, 9, 50, 0), tz))
+        self.venta(self.norte, "60.00", metodo="otro", fecha=timezone.make_aware(datetime(2026, 12, 21, 12, 5, 0), tz))
+        # Ventas excluidas: anulada, ayer y empresa ajena
+        self.venta(self.centro, "999.00", estado="anulada", fecha=timezone.make_aware(datetime(2026, 12, 21, 11, 0, 0), tz))
+        self.venta(self.centro, "300.00", fecha=timezone.make_aware(datetime(2026, 12, 20, 10, 0, 0), tz))
+        self.venta(self.ajena, "500.00", fecha=timezone.make_aware(datetime(2026, 12, 21, 10, 30, 0), tz))
+
+        with patch("django.utils.timezone.now", return_value=ahora_fijo):
+            respuesta = self.client.get(self.url)
+
+        self.assertEqual(respuesta.status_code, 200)
+        g_suc = respuesta.context["grafica_sucursales"]
+        g_hor = respuesta.context["grafica_horas"]
+
+        self.assertEqual(g_suc["type"], "bar")
+        self.assertEqual(g_suc["currency"], "MXN")
+        self.assertTrue(g_suc["has_data"])
+        self.assertEqual(g_suc["labels"], ["Centro", "Norte"])
+        self.assertEqual(g_suc["values"], [145.75, 60.0])
+        self.assertEqual(Decimal(str(sum(g_suc["values"]))), respuesta.context["resumen"]["total"])
+
+        # Horas: 00:00 a 14:00 (15 puntos), sin horas futuras (15:00..23:00), horas sin ventas en 0.0
+        self.assertEqual(g_hor["type"], "line")
+        self.assertEqual(g_hor["currency"], "MXN")
+        self.assertTrue(g_hor["has_data"])
+        self.assertEqual(g_hor["hora_hasta"], "14:00")
+        self.assertEqual(len(g_hor["labels"]), 15)
+        self.assertEqual(g_hor["labels"][0], "00:00")
+        self.assertEqual(g_hor["labels"][-1], "14:00")
+        self.assertNotIn("15:00", g_hor["labels"])
+        por_hora = dict(zip(g_hor["labels"], g_hor["values"]))
+        self.assertEqual(por_hora["00:00"], 45.5)
+        self.assertEqual(por_hora["09:00"], 100.25)
+        self.assertEqual(por_hora["10:00"], 0.0)
+        self.assertEqual(por_hora["11:00"], 0.0)
+        self.assertEqual(por_hora["12:00"], 60.0)
+        self.assertEqual(por_hora["13:00"], 0.0)
+        self.assertEqual(por_hora["14:00"], 0.0)
+        self.assertEqual(Decimal(str(sum(g_hor["values"]))), respuesta.context["resumen"]["total"])
+
+        # Verifica json_script y ubicación debajo del resumen (.grid)
+        html = respuesta.content.decode()
+        self.assertIn('id="ventas-hoy-sucursales-data"', html)
+        self.assertIn('id="ventas-hoy-horas-data"', html)
+        self.assertLess(html.index('class="grid"'), html.index('class="charts-section"'))
+        self.assertLess(html.index('class="charts-section"'), html.index('class="updated"'))
+        self.assertNotIn("Ajena", html)
+
+        # Filtro por sucursal Norte
+        with patch("django.utils.timezone.now", return_value=ahora_fijo):
+            filtrada = self.client.get(self.url, {"sucursal": self.norte.pk})
+
+        self.assertEqual(filtrada.context["grafica_sucursales"]["labels"], ["Norte"])
+        self.assertEqual(filtrada.context["grafica_sucursales"]["values"], [60.0])
+        por_hora_norte = dict(zip(
+            filtrada.context["grafica_horas"]["labels"],
+            filtrada.context["grafica_horas"]["values"],
+        ))
+        self.assertEqual(por_hora_norte["00:00"], 0.0)
+        self.assertEqual(por_hora_norte["09:00"], 0.0)
+        self.assertEqual(por_hora_norte["12:00"], 60.0)
+
+    def test_grafica_horas_cruce_medianoche_utc_en_zona_horaria_mexico(self):
+        self.client.force_login(self.admin)
+        tz = timezone.get_current_timezone()
+        # 23:30 hora México es 05:30 UTC del día siguiente
+        ahora_noche = timezone.make_aware(datetime(2026, 12, 21, 23, 45, 0), tz)
+        self.venta(self.centro, "125.00", fecha=timezone.make_aware(datetime(2026, 12, 21, 23, 30, 0), tz))
+
+        with patch("django.utils.timezone.now", return_value=ahora_noche):
+            respuesta = self.client.get(self.url)
+
+        g_hor = respuesta.context["grafica_horas"]
+        self.assertEqual(len(g_hor["labels"]), 24)
+        self.assertEqual(g_hor["labels"][-1], "23:00")
+        self.assertEqual(g_hor["values"][23], 125.0)
+        self.assertEqual(g_hor["values"][5], 0.0)
+
+    def test_graficas_sin_ventas_y_aislamiento_por_sucursal_autorizada(self):
+        encargado = User.objects.create_user(username="encargado_graficas")
+        PerfilUsuario.objects.create(usuario=encargado, administracion=True)
+        self.centro.usuarios.add(encargado)
+
+        self.venta(self.norte, "200.00")
+        self.venta(self.ajena, "400.00")
+
+        self.client.force_login(encargado)
+        respuesta = self.client.get(self.url)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.context["grafica_sucursales"]["labels"], ["Centro"])
+        self.assertEqual(respuesta.context["grafica_sucursales"]["values"], [0.0])
+        self.assertFalse(respuesta.context["grafica_sucursales"]["has_data"])
+        self.assertFalse(respuesta.context["grafica_horas"]["has_data"])
+        self.assertNotContains(respuesta, "data-erp-chart")
+        self.assertContains(respuesta, "Sin ventas confirmadas hoy.")
+        self.assertNotContains(respuesta, "Norte")
+        self.assertNotContains(respuesta, "Ajena")
+
+        # Si sí hay ventas en Centro, Norte y Ajena siguen excluidas del JSON
+        self.venta(self.centro, "55.00")
+        con_venta = self.client.get(self.url)
+        html = con_venta.content.decode()
+        bloque = html.split('<script id="ventas-hoy-sucursales-data" type="application/json">', 1)[1].split("</script>", 1)[0]
+        datos_json = json.loads(bloque)
+        self.assertEqual(datos_json["labels"], ["Centro"])
+        self.assertEqual(datos_json["values"], [55.0])

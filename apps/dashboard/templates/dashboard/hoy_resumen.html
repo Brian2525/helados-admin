@@ -16,4 +16,38 @@
   <section class="card"><span>Tarjeta</span><strong class="money">${{ resumen.tarjeta|floatformat:2 }}</strong></section>
   <section class="card"><span>Otros</span><strong class="money">${{ resumen.otros|floatformat:2 }}</strong></section>
 </div>
+<section class="charts-section" aria-label="Gráficas de ventas de hoy">
+  <article class="card chart-card">
+    <div class="chart-head">
+      <h2>Ventas por sucursal</h2>
+      <p>{% if seleccion %}Sucursal seleccionada (MXN){% else %}Importe neto vendido hoy por sucursal (MXN){% endif %}</p>
+    </div>
+    {% if not sucursales_hoy %}
+    <p class="chart-empty">No hay sucursales disponibles para consultar.</p>
+    {% elif grafica_sucursales.has_data %}
+    <div class="chart-wrap">
+      <canvas data-erp-chart data-chart-config="ventas-hoy-sucursales-data" role="img" aria-label="Gráfica de barras de ventas por sucursal hoy en pesos mexicanos"></canvas>
+    </div>
+    {{ grafica_sucursales|json_script:"ventas-hoy-sucursales-data" }}
+    {% else %}
+    <p class="chart-empty">Sin ventas confirmadas hoy{% if seleccion %} en esta sucursal{% endif %}.</p>
+    {% endif %}
+  </article>
+  <article class="card chart-card">
+    <div class="chart-head">
+      <h2>Ventas por hora</h2>
+      <p>00:00 a {{ grafica_horas.hora_hasta }} · hora local (MXN)</p>
+    </div>
+    {% if not sucursales_hoy %}
+    <p class="chart-empty">No hay sucursales disponibles para consultar.</p>
+    {% elif grafica_horas.has_data %}
+    <div class="chart-wrap">
+      <canvas data-erp-chart data-chart-config="ventas-hoy-horas-data" role="img" aria-label="Gráfica de líneas de ventas por hora hoy en pesos mexicanos"></canvas>
+    </div>
+    {{ grafica_horas|json_script:"ventas-hoy-horas-data" }}
+    {% else %}
+    <p class="chart-empty">Sin ventas confirmadas hoy{% if seleccion %} en esta sucursal{% endif %}.</p>
+    {% endif %}
+  </article>
+</section>
 <p class="updated">Última actualización: <time datetime="{{ actualizado|date:'c' }}">{{ actualizado|date:'d/m/Y H:i:s' }}</time></p>

@@ -121,11 +121,30 @@ class ExistenciasCatalogoPOSTests(TestCase):
         RecetaDetalle.objects.create(receta=receta, insumo=self.nuez, cantidad=1)
         RecetaDetalle.objects.create(receta=receta, insumo=helado, cantidad=Decimal("0.1"))
 
+        litro = Producto.objects.create(nombre="Litro", controlar_inventario=True)
+        litro_a = VarianteProducto.objects.create(producto=litro, nombre="Sencillo", precio_venta=90)
+        litro_b = VarianteProducto.objects.create(producto=litro, nombre="Con topping", precio_venta=100)
+        envase_litro = VarianteProducto.objects.create(
+            producto=Producto.objects.create(nombre="Envases", tipo="insumo", categoria=categoria, controlar_inventario=True),
+            nombre="Envase litro", unidad_medida="pza",
+        )
+        for v_litro in (litro_a, litro_b):
+            rec_litro = Receta.objects.create(variante_vendida=v_litro)
+            RecetaDetalle.objects.create(receta=rec_litro, insumo=envase_litro, cantidad=1)
+
         self.activar(self.centro)
         respuesta = self.client.get(self.url)
         insumos = respuesta.context["catalogo_pos"][str(self.cono.producto_id)]["variantes"][0]["insumos_receta"]
         self.assertEqual([item["existencia"] for item in insumos], ["0 pzas", "8 pzas"])
-        self.assertContains(respuesta, "Toppings · Oreo: 8 pzas")
+        self.assertIn({"nombre": "Toppings · Oreo", "existencia": "8 pzas"}, insumos)
+        self.assertContains(respuesta, ">Oreo: 8 pzas</span>")
+        self.assertNotContains(respuesta, "Toppings · Oreo: 8 pzas")
+        self.assertNotContains(respuesta, "Envase litro:")
+        self.assertEqual(respuesta.context["catalogo_pos"][str(litro.pk)]["envases_tarjeta"], [])
+        self.assertEqual(
+            len(respuesta.context["catalogo_pos"][str(litro.pk)]["variantes"][0]["insumos_receta"]),
+            1,
+        )
         self.assertNotContains(respuesta, "Helado · Base:")
 
         self.activar(self.norte)

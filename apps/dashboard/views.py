@@ -3,6 +3,7 @@ from decimal import Decimal
 from datetime import datetime, time, timedelta, date
 from django.utils import timezone
 from django.db.models import Sum, Count, Avg, Q
+from django.db.models.functions import TruncHour
 from django.views.generic import TemplateView
 from apps.gastos.models import Gasto
 from apps.inventario.models import Producto
@@ -40,6 +41,64 @@ class VentasHoyView(ModulePermissionMixin, SucursalPermissionMixin, LoginRequire
             if not perfil or not perfil.administracion:
                 raise PermissionDenied
         return super().dispatch(request, *args, **kwargs)
+
+    @staticmethod
+    def _construir_graficas_hoy(sucursales_hoy, ventas, seleccion, ahora, hay_tickets):
+        cero = Decimal("0.00")
+        centavos = Decimal("0.01")
+
+        sucursales_grafica = (
+            [item for item in sucursales_hoy if str(item["sucursal"].pk) == seleccion]
+            if seleccion
+            else sucursales_hoy
+        )
+        labels_sucursales = [item["sucursal"].nombre for item in sucursales_grafica]
+        totales_sucursales = [
+            (item["total"] or cero).quantize(centavos)
+            for item in sucursales_grafica
+        ]
+        grafica_sucursales = {
+            "type": "bar",
+            "currency": "MXN",
+            "datasetLabel": "Ventas hoy",
+            "labels": labels_sucursales,
+            "values": [float(monto) for monto in totales_sucursales],
+            "has_data": any(monto > cero for monto in totales_sucursales),
+        }
+
+        tz = timezone.get_current_timezone()
+        hora_actual = ahora.hour
+        totales_por_hora = {hora: cero for hora in range(hora_actual + 1)}
+
+        if hay_tickets:
+            agrupado_horas = (
+                ventas.annotate(hora=TruncHour("fecha_hora", tzinfo=tz))
+                .values("hora")
+                .annotate(total_hora=Sum("total"))
+            )
+            for fila in agrupado_horas:
+                hora_dt = fila["hora"]
+                if hora_dt is None:
+                    continue
+                hora_local = hora_dt.astimezone(tz) if timezone.is_aware(hora_dt) else hora_dt
+                if 0 <= hora_local.hour <= hora_actual:
+                    totales_por_hora[hora_local.hour] += fila["total_hora"] or cero
+
+        labels_horas = [f"{hora:02d}:00" for hora in range(hora_actual + 1)]
+        totales_horas_ordenados = [
+            totales_por_hora[hora].quantize(centavos)
+            for hora in range(hora_actual + 1)
+        ]
+        grafica_horas = {
+            "type": "line",
+            "currency": "MXN",
+            "datasetLabel": "Ventas por hora",
+            "labels": labels_horas,
+            "values": [float(monto) for monto in totales_horas_ordenados],
+            "has_data": any(monto > cero for monto in totales_horas_ordenados),
+            "hora_hasta": f"{hora_actual:02d}:00",
+        }
+        return grafica_sucursales, grafica_horas
 
     @staticmethod
     def _productos_vendidos_hoy(sucursales, hoy):
@@ -112,7 +171,8 @@ class VentasHoyView(ModulePermissionMixin, SucursalPermissionMixin, LoginRequire
         if seleccion and not any(str(s.pk) == seleccion for s in sucursales):
             return HttpResponseBadRequest("Sucursal no autorizada")
 
-        hoy = timezone.localdate()
+        ahora = timezone.localtime()
+        hoy = ahora.date()
         inicio_dia = timezone.make_aware(datetime.combine(hoy, time.min))
         fin_dia = timezone.make_aware(datetime.combine(hoy + timedelta(days=1), time.min))
 
@@ -158,7 +218,7 @@ class VentasHoyView(ModulePermissionMixin, SucursalPermissionMixin, LoginRequire
             "contenido_template": contenido_template,
             "sucursales_hoy": lista,
             "seleccion": seleccion,
-            "actualizado": timezone.localtime(),
+            "actualizado": ahora,
         }
 
         if seccion == "resumen":
@@ -182,6 +242,15 @@ class VentasHoyView(ModulePermissionMixin, SucursalPermissionMixin, LoginRequire
                 "otros": agregado["total_otros"] or cero,
                 "promedio": total / tickets if tickets else cero,
             }
+            grafica_sucursales, grafica_horas = self._construir_graficas_hoy(
+                sucursales_hoy=lista,
+                ventas=ventas,
+                seleccion=seleccion,
+                ahora=ahora,
+                hay_tickets=tickets > 0,
+            )
+            contexto["grafica_sucursales"] = grafica_sucursales
+            contexto["grafica_horas"] = grafica_horas
         elif seccion == "sucursales":
             sucursales_consulta = (
                 [s for s in sucursales if str(s.pk) == seleccion]

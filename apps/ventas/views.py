@@ -18,10 +18,11 @@ from django.views import View
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.db import transaction
-from django.db import IntegrityError
+from django.db import IntegrityError, OperationalError
 from django.db.models import Prefetch
 from django.core.exceptions import ValidationError
 from datetime import date, timedelta
+import time
 from django.http import JsonResponse
 from django.http import HttpResponse
 from django.core.exceptions import PermissionDenied
@@ -59,7 +60,7 @@ from .services_cortes import (
 )
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 from apps.inventario.models import VarianteProducto, Producto, InventarioDiario, VarianteModificador, RecetaDetalle
 from apps.inventario.presentacion import formatear_existencia
 from apps.inventario.services import existencias_actuales_por_variante
@@ -950,6 +951,7 @@ class POSNuevaVentaView(
         for producto in productos:
 
             variantes = []
+            envases_tarjeta = {}
 
             for variante in producto.variantes_pos:
 
@@ -964,13 +966,16 @@ class POSNuevaVentaView(
                             continue
                         fila = existencias.get(insumo.pk)
                         cantidad = fila["cantidad_teorica"] if fila is not None else None
+                        existencia_insumo = (
+                            formatear_existencia(cantidad, insumo.unidad_medida)
+                            if cantidad is not None else f"No disponible ({insumo.get_unidad_medida_display()})"
+                        )
                         insumos_receta.append({
                             "nombre": f"{insumo.producto.nombre} · {insumo.nombre}",
-                            "existencia": (
-                                formatear_existencia(cantidad, insumo.unidad_medida)
-                                if cantidad is not None else f"No disponible ({insumo.get_unidad_medida_display()})"
-                            ),
+                            "existencia": existencia_insumo,
                         })
+                        if not producto.controlar_inventario and insumo.pk not in envases_tarjeta:
+                            envases_tarjeta[insumo.pk] = f"{insumo.nombre}: {existencia_insumo}"
 
                 for config in variante.modificadores_pos:
 
@@ -1031,6 +1036,7 @@ class POSNuevaVentaView(
                 "variantes": variantes,
 
                 "existencia": self.etiqueta_existencia_producto(producto, variantes, existencias),
+                "envases_tarjeta": list(envases_tarjeta.values()),
 
             }
 
@@ -1115,7 +1121,14 @@ class POSNuevaVentaView(
             request,
             self.template_name,
             {
-                "tarjetas_pos": [(producto, catalogo[str(producto.pk)]["existencia"], catalogo[str(producto.pk)]["variantes"]) for producto in productos],
+                "tarjetas_pos": [
+                    (
+                        producto,
+                        catalogo[str(producto.pk)]["existencia"],
+                        catalogo[str(producto.pk)]["envases_tarjeta"],
+                    )
+                    for producto in productos
+                ],
                 "catalogo_pos": catalogo,
                 "promociones_pos": promociones_pos,
                 "pos_usuario_id": request.user.pk,
@@ -1347,6 +1360,8 @@ class POSNuevaVentaView(
 
         request.session["pos_venta"] = {
 
+            "operacion_uuid": str(uuid4()),
+
             "sucursal_id": sucursal.id,
 
             "sucursal_nombre": sucursal.nombre,
@@ -1380,11 +1395,312 @@ class POSCobroView(
     def get_pos_data(self, request):
         return request.session.get("pos_venta")
 
+    @staticmethod
+    def _parsear_uuid(valor):
+        if not isinstance(valor, str):
+            return None
+        texto = valor.strip()
+        if not texto:
+            return None
+        try:
+            identificador = UUID(texto)
+        except (ValueError, TypeError, AttributeError):
+            return None
+        if str(identificador) != texto:
+            return None
+        return identificador
+
+    @staticmethod
+    def _es_peticion_ajax(request):
+        return (
+            request.headers.get("X-Requested-With") == "XMLHttpRequest"
+            or "application/json" in request.headers.get("Accept", "")
+        )
+
+    def _asegurar_operacion_uuid(self, request, pos_data):
+        identificador = self._parsear_uuid(pos_data.get("operacion_uuid"))
+        if identificador is None:
+            identificador = uuid4()
+            pos_data = dict(pos_data)
+            pos_data["operacion_uuid"] = str(identificador)
+            request.session["pos_venta"] = pos_data
+            request.session.modified = True
+        return str(identificador)
+
+    def _contexto_cobro(self, pos_data, calculo, form, operacion_uuid):
+        return {
+            "pos_data": pos_data,
+            "items": calculo["items"],
+            "subtotal": calculo["subtotal"],
+            "descuento": calculo["descuento"],
+            "total": calculo["total"],
+            "promociones": calculo["promociones"],
+            "form": form,
+            "operacion_uuid": operacion_uuid,
+        }
+
+    @staticmethod
+    def _primer_error_form(form):
+        for errores in form.errors.values():
+            if errores:
+                return str(errores[0])
+        return "Los datos del cobro no son válidos."
+
+    def _responder_exito_cobro(self, venta, *, es_ajax):
+        redirect_url = reverse(
+            "ventas:pos_exito",
+            kwargs={"venta_id": venta.id},
+        )
+        if es_ajax:
+            return JsonResponse({
+                "ok": True,
+                "venta_id": venta.id,
+                "redirect_url": redirect_url,
+            })
+        return redirect(redirect_url)
+
+    def _responder_error_cobro(
+        self,
+        request,
+        mensaje,
+        *,
+        status,
+        es_ajax,
+        redirect_url=None,
+        reintentable=False,
+    ):
+        if es_ajax:
+            payload = {"error": mensaje, "reintentable": reintentable}
+            if redirect_url:
+                payload["redirect_url"] = redirect_url
+            return JsonResponse(payload, status=status)
+        if redirect_url:
+            messages.error(request, mensaje)
+            return redirect(redirect_url)
+        return HttpResponse(
+            mensaje,
+            status=status,
+            content_type="text/plain; charset=utf-8",
+        )
+
+    def _buscar_venta_por_uuid(self, identificador):
+        return (
+            Venta.objects
+            .select_related("sucursal", "usuario")
+            .prefetch_related("detalles__modificadores")
+            .filter(offline_uuid=identificador)
+            .first()
+        )
+
+    def _buscar_venta_tras_conflicto(self, identificador, *, reintentar_bloqueo=False):
+        intentos = 6 if reintentar_bloqueo else 1
+        for intento in range(intentos):
+            try:
+                existente = self._buscar_venta_por_uuid(identificador)
+            except OperationalError:
+                if intento == intentos - 1:
+                    raise
+                time.sleep(0.05)
+                continue
+            if existente is not None or intento == intentos - 1:
+                return existente
+            time.sleep(0.05)
+        return None
+
+    def _limpiar_sesion_pos(self, request):
+        request.session.pop("pos_venta", None)
+        request.session.pop("pos_pago", None)
+        request.session.modified = True
+
+    def _venta_coincide_con_operacion(self, request, venta, pos_data):
+        if venta.estado != Venta.EstadoVenta.CONFIRMADA:
+            return False
+        if (venta.observaciones or "").startswith("Venta POS sin conexión"):
+            return False
+        if venta.usuario_id != request.user.pk:
+            return False
+        if not self.get_sucursales_usuario().filter(
+            pk=venta.sucursal_id,
+            activa=True,
+        ).exists():
+            return False
+
+        sucursal_activa_id = request.session.get("sucursal_activa_id")
+        if sucursal_activa_id is not None:
+            if str(sucursal_activa_id) != str(venta.sucursal_id):
+                return False
+        elif pos_data is None:
+            return False
+
+        form = POSCobroForm(request.POST, total=venta.total)
+        if not form.is_valid():
+            return False
+
+        forma_pago = form.cleaned_data["forma_pago"]
+        if forma_pago != venta.metodo_pago:
+            return False
+
+        monto_recibido = form.cleaned_data.get("monto_recibido")
+        if forma_pago == Venta.MetodoPago.EFECTIVO:
+            if monto_recibido is None or monto_recibido != venta.monto_recibido:
+                return False
+        else:
+            if (monto_recibido or Decimal("0.00")) != Decimal("0.00"):
+                return False
+            if venta.monto_recibido != Decimal("0.00"):
+                return False
+
+        if pos_data is not None:
+            operacion_sesion = pos_data.get("operacion_uuid")
+            if operacion_sesion is not None and str(operacion_sesion) != str(venta.offline_uuid):
+                return False
+            if str(pos_data.get("sucursal_id")) != str(venta.sucursal_id):
+                return False
+            try:
+                recibidos = sorted(
+                    (
+                        int(item["variante_id"]),
+                        Decimal(str(item["cantidad"])),
+                        tuple(sorted(int(m) for m in item.get("modificadores_ids", []))),
+                    )
+                    for item in pos_data.get("items", [])
+                )
+                guardados = sorted(
+                    (
+                        detalle.variante_id,
+                        detalle.cantidad,
+                        tuple(
+                            sorted(
+                                detalle.modificadores.values_list("modificador_id", flat=True)
+                            )
+                        ),
+                    )
+                    for detalle in venta.detalles.all()
+                )
+                if recibidos != guardados:
+                    return False
+                for campo in ("subtotal", "descuento", "total"):
+                    if campo in pos_data and Decimal(str(pos_data[campo])) != getattr(venta, campo):
+                        return False
+            except (KeyError, TypeError, ValueError, InvalidOperation):
+                return False
+
+        return True
+
+    def _responder_venta_existente(self, request, venta, *, pos_data, es_ajax):
+        if not self._venta_coincide_con_operacion(request, venta, pos_data):
+            return self._responder_error_cobro(
+                request,
+                "El identificador de cobro ya pertenece a otra operación o los datos no coinciden.",
+                status=409,
+                es_ajax=es_ajax,
+                reintentable=False,
+            )
+
+        if pos_data is None or pos_data.get("operacion_uuid") in (None, str(venta.offline_uuid)):
+            self._limpiar_sesion_pos(request)
+
+        return self._responder_exito_cobro(venta, es_ajax=es_ajax)
+
+    def _registrar_venta_online(
+        self,
+        *,
+        request,
+        sucursal,
+        identificador,
+        calculo,
+        forma_pago,
+        monto_recibido,
+    ):
+        # Reutiliza Venta.offline_uuid como clave única de idempotencia
+        # para cobros POS (online y offline) sin alterar registros históricos.
+        venta = Venta.objects.create(
+            offline_uuid=identificador,
+            sucursal=sucursal,
+            usuario=request.user,
+            fecha_hora=timezone.now(),
+            estado=Venta.EstadoVenta.CONFIRMADA,
+            metodo_pago=forma_pago,
+            subtotal=Decimal("0.00"),
+            descuento=Decimal("0.00"),
+            total=Decimal("0.00"),
+            efectivo=Decimal("0.00"),
+            tarjeta=Decimal("0.00"),
+            monto_recibido=Decimal("0.00"),
+            cambio=Decimal("0.00"),
+            observaciones=f"Forma de pago: {forma_pago}",
+        )
+
+        for item in calculo["items"]:
+            detalle = VentaDetalle.objects.create(
+                venta=venta,
+                variante=item["variante"],
+                producto_nombre=item["producto_nombre"],
+                variante_nombre=item["variante_nombre"],
+                cantidad=item["cantidad"],
+                precio_unitario=item["precio_unitario"],
+            )
+
+            for modificador in item["modificadores"]:
+                registro = VentaDetalleModificador(
+                    venta_detalle=detalle,
+                    modificador=modificador["modificador"],
+                    nombre=modificador["nombre"],
+                    insumo=modificador["insumo"],
+                    cantidad_consumida=modificador["cantidad_consumida"],
+                    precio_extra=modificador["precio_extra"],
+                )
+                registro.full_clean()
+                registro.save()
+
+        aplicar_promociones_venta(venta)
+        venta.refresh_from_db()
+
+        if (
+            venta.subtotal != calculo["subtotal"]
+            or venta.descuento != calculo["descuento"]
+            or venta.total != calculo["total"]
+        ):
+            raise ValidationError(
+                "Los importes de la venta cambiaron. "
+                "Vuelve a revisar el carrito antes de cobrar."
+            )
+
+        total_final = venta.total
+
+        if forma_pago == Venta.MetodoPago.EFECTIVO:
+            if monto_recibido < total_final:
+                raise ValidationError(
+                    "El monto recibido es menor al total definitivo."
+                )
+            venta.efectivo = total_final
+            venta.tarjeta = Decimal("0.00")
+            venta.monto_recibido = monto_recibido
+            venta.cambio = monto_recibido - total_final
+        elif forma_pago == Venta.MetodoPago.TARJETA:
+            venta.efectivo = Decimal("0.00")
+            venta.tarjeta = total_final
+            venta.monto_recibido = Decimal("0.00")
+            venta.cambio = Decimal("0.00")
+        else:
+            venta.efectivo = Decimal("0.00")
+            venta.tarjeta = Decimal("0.00")
+            venta.monto_recibido = Decimal("0.00")
+            venta.cambio = Decimal("0.00")
+
+        venta.full_clean(validate_unique=False, validate_constraints=False)
+        venta.save(
+            update_fields=[
+                "efectivo",
+                "tarjeta",
+                "monto_recibido",
+                "cambio",
+                "updated_at",
+            ]
+        )
+        return venta
 
     # ==========================================================
-    # CALCULAR TOTALES REALES DESDE EL SERVIDOR
-    # ==========================================================
-
     # GET
     # ==========================================================
 
@@ -1427,492 +1743,199 @@ class POSCobroView(
                 "ventas:pos_nueva_venta"
             )
 
-        total = calculo["total"]
+        operacion_uuid = self._asegurar_operacion_uuid(request, pos_data)
 
         form = POSCobroForm(
-            total=total
+            total=calculo["total"]
         )
 
         return render(
             request,
             self.template_name,
-            {
-                "pos_data": pos_data,
-
-                "items":
-                    calculo["items"],
-
-                "subtotal":
-                    calculo["subtotal"],
-
-                "descuento":
-                    calculo["descuento"],
-
-                "total":
-                    total,
-
-                "promociones":
-                    calculo["promociones"],
-
-                "form": form,
-            }
+            self._contexto_cobro(pos_data, calculo, form, operacion_uuid),
         )
-
 
     # ==========================================================
     # POST
     # ==========================================================
 
-    @transaction.atomic
     def post(self, request):
+        es_ajax = self._es_peticion_ajax(request)
+        pos_data = self.get_pos_data(request)
 
-        # ==========================================
-        # VENTA TEMPORAL
-        # ==========================================
+        raw_uuid_post = request.POST.get("operacion_uuid")
+        if raw_uuid_post is not None and str(raw_uuid_post).strip() != "":
+            identificador = self._parsear_uuid(raw_uuid_post)
+            if identificador is None:
+                return self._responder_error_cobro(
+                    request,
+                    "El identificador de la operación de cobro no es válido.",
+                    status=400,
+                    es_ajax=es_ajax,
+                )
+        elif pos_data:
+            identificador = self._parsear_uuid(
+                self._asegurar_operacion_uuid(request, pos_data)
+            )
+        else:
+            identificador = None
 
-        pos_data = self.get_pos_data(
-            request
-        )
+        if identificador is not None:
+            existente = self._buscar_venta_por_uuid(identificador)
+            if existente is not None:
+                return self._responder_venta_existente(
+                    request,
+                    existente,
+                    pos_data=pos_data,
+                    es_ajax=es_ajax,
+                )
 
         if not pos_data:
-
-            messages.error(
+            return self._responder_error_cobro(
                 request,
-                "No hay una venta en proceso."
+                "No hay una venta en proceso.",
+                status=400,
+                es_ajax=es_ajax,
+                redirect_url=reverse("ventas:pos_nueva_venta"),
             )
 
-            return redirect(
-                "ventas:pos_nueva_venta"
+        operacion_sesion = pos_data.get("operacion_uuid")
+        if operacion_sesion is not None and str(operacion_sesion) != str(identificador):
+            return self._responder_error_cobro(
+                request,
+                "El identificador de cobro no coincide con el carrito activo.",
+                status=409,
+                es_ajax=es_ajax,
             )
-
-
-        # ==========================================
-        # RECALCULAR TODO EN SERVIDOR
-        # ==========================================
 
         try:
-
             calculo = self.calcular_totales_pos(pos_data)
-
         except ValidationError as exc:
-
             request.session.pop("pos_venta", None)
             request.session.modified = True
-
-            messages.error(
+            return self._responder_error_cobro(
                 request,
                 " ".join(exc.messages),
+                status=400,
+                es_ajax=es_ajax,
+                redirect_url=reverse("ventas:pos_nueva_venta"),
             )
 
-            return redirect(
-                "ventas:pos_nueva_venta"
-            )
-
-        subtotal = calculo["subtotal"]
-        descuento = calculo["descuento"]
         total = calculo["total"]
-
-
-        # ==========================================
-        # VALIDAR COBRO
-        # ==========================================
-
-        form = POSCobroForm(
-            request.POST,
-            total=total
-        )
+        form = POSCobroForm(request.POST, total=total)
 
         if not form.is_valid():
-
+            if es_ajax:
+                return self._responder_error_cobro(
+                    request,
+                    self._primer_error_form(form),
+                    status=400,
+                    es_ajax=True,
+                    reintentable=True,
+                )
             return render(
                 request,
                 self.template_name,
-                {
-                    "pos_data": pos_data,
-
-                    "items":
-                        calculo["items"],
-
-                    "subtotal":
-                        subtotal,
-
-                    "descuento":
-                        descuento,
-
-                    "total":
-                        total,
-
-                    "promociones":
-                        calculo["promociones"],
-
-                    "form": form,
-                }
+                self._contexto_cobro(pos_data, calculo, form, str(identificador)),
             )
 
+        forma_pago = form.cleaned_data["forma_pago"]
+        monto_recibido = form.cleaned_data.get("monto_recibido") or Decimal("0.00")
 
-        forma_pago = (
-            form.cleaned_data[
-                "forma_pago"
-            ]
-        )
-
-        monto_recibido = (
-            form.cleaned_data.get(
-                "monto_recibido"
-            )
-            or Decimal("0.00")
-        )
-
-
-        # ==========================================
-        # VALIDACIONES DE EFECTIVO
-        # ==========================================
-
-        if (
-            forma_pago
-            == Venta.MetodoPago.EFECTIVO
-        ):
-
+        if forma_pago == Venta.MetodoPago.EFECTIVO:
             if monto_recibido < total:
-
                 form.add_error(
                     "monto_recibido",
-                    (
-                        "El monto recibido es "
-                        "menor al total."
-                    )
+                    "El monto recibido es menor al total.",
                 )
-
+                if es_ajax:
+                    return self._responder_error_cobro(
+                        request,
+                        "El monto recibido es menor al total.",
+                        status=400,
+                        es_ajax=True,
+                        reintentable=True,
+                    )
                 return render(
                     request,
                     self.template_name,
-                    {
-                        "pos_data": pos_data,
-
-                        "items":
-                            calculo["items"],
-
-                        "subtotal":
-                            subtotal,
-
-                        "descuento":
-                            descuento,
-
-                        "total":
-                            total,
-
-                        "promociones":
-                            calculo[
-                                "promociones"
-                            ],
-
-                        "form": form,
-                    }
+                    self._contexto_cobro(pos_data, calculo, form, str(identificador)),
                 )
-
-            cambio = (
-                monto_recibido
-                - total
-            )
-
         else:
+            monto_recibido = Decimal("0.00")
 
-            monto_recibido = (
-                Decimal("0.00")
-            )
-
-            cambio = Decimal("0.00")
-
-
-        # ==========================================
-        # SUCURSAL DE LA VENTA
-        # ==========================================
-
-        sucursal_id = pos_data.get(
-            "sucursal_id"
-        )
-
+        sucursal_id = pos_data.get("sucursal_id")
         sucursal = (
             self.get_sucursales_usuario()
-            .filter(
-                id=sucursal_id,
-                activa=True,
-            )
+            .filter(id=sucursal_id, activa=True)
             .first()
         )
 
         if not sucursal:
-
-            messages.error(
+            return self._responder_error_cobro(
                 request,
-                (
-                    "La sucursal de esta venta "
-                    "no está disponible."
+                "La sucursal de esta venta no está disponible.",
+                status=400,
+                es_ajax=es_ajax,
+                redirect_url=reverse("ventas:pos_nueva_venta"),
+            )
+
+        try:
+            with transaction.atomic():
+                venta = self._registrar_venta_online(
+                    request=request,
+                    sucursal=sucursal,
+                    identificador=identificador,
+                    calculo=calculo,
+                    forma_pago=forma_pago,
+                    monto_recibido=monto_recibido,
                 )
+        except IntegrityError:
+            existente = self._buscar_venta_tras_conflicto(
+                identificador,
+                reintentar_bloqueo=False,
             )
-
-            return redirect(
-                "ventas:pos_nueva_venta"
-            )
-
-
-        # ==========================================
-        # CREAR VENTA
-        # ==========================================
-
-        venta = Venta.objects.create(
-
-            sucursal=sucursal,
-
-            usuario=request.user,
-
-            fecha_hora=timezone.now(),
-
-            estado=(
-                Venta.EstadoVenta.CONFIRMADA
-            ),
-
-            metodo_pago=forma_pago,
-
-            # Estos valores todavía serán
-            # recalculados después de crear
-            # los detalles.
-            subtotal=Decimal("0.00"),
-
-            descuento=Decimal("0.00"),
-
-            total=Decimal("0.00"),
-
-            efectivo=Decimal("0.00"),
-
-            tarjeta=Decimal("0.00"),
-
-            monto_recibido=Decimal("0.00"),
-
-            cambio=Decimal("0.00"),
-
-            observaciones=(
-                f"Forma de pago: {forma_pago}"
-            ),
-        )
-
-
-        # ==========================================
-        # CREAR DETALLES
-        # ==========================================
-
-        # ==========================================
-        # CREAR DETALLES Y MODIFICADORES
-        # ==========================================
-
-        for item in calculo["items"]:
-
-            detalle = VentaDetalle.objects.create(
-
-                venta=venta,
-
-                variante=item["variante"],
-
-                producto_nombre=item["producto_nombre"],
-
-                variante_nombre=item["variante_nombre"],
-
-                cantidad=item["cantidad"],
-
-                precio_unitario=item["precio_unitario"],
-
-            )
-
-            # ======================================
-            # GUARDAR MODIFICADORES HISTÓRICOS
-            # ======================================
-
-            for modificador in item["modificadores"]:
-
-                registro = VentaDetalleModificador(
-
-                    venta_detalle=detalle,
-
-                    modificador=modificador["modificador"],
-
-                    nombre=modificador["nombre"],
-
-                    insumo=modificador["insumo"],
-
-                    cantidad_consumida=(
-                        modificador["cantidad_consumida"]
-                    ),
-
-                    precio_extra=modificador["precio_extra"],
-
+            if existente is not None:
+                return self._responder_venta_existente(
+                    request,
+                    existente,
+                    pos_data=pos_data,
+                    es_ajax=es_ajax,
                 )
-
-                registro.full_clean()
-                registro.save()
-
-
-
-
-
-        # ==========================================
-        # APLICAR PROMOCIONES
-        # ==========================================
-
-        aplicar_promociones_venta(
-            venta
-        )
-
-        # IMPORTANTE:
-        # Desde aquí venta.total,
-        # venta.subtotal y venta.descuento
-        # contienen los valores definitivos.
-
-        venta.refresh_from_db()
-
-        if (
-            venta.subtotal != subtotal
-            or venta.descuento != descuento
-            or venta.total != total
-        ):
-            raise ValidationError(
-                "Los importes de la venta cambiaron. "
-                "Vuelve a revisar el carrito antes de cobrar."
+            raise
+        except OperationalError:
+            existente = self._buscar_venta_tras_conflicto(
+                identificador,
+                reintentar_bloqueo=True,
             )
-
-
-        # ==========================================
-        # PROTECCIÓN ADICIONAL
-        # ==========================================
-        # El resultado debería ser el mismo
-        # que mostramos antes del cobro.
-        #
-        # Sin embargo usamos venta.total como
-        # fuente definitiva.
-
-        total_final = venta.total
-
-
-        # ==========================================
-        # FORMA DE PAGO DEFINITIVA
-        # ==========================================
-
-        if (
-            forma_pago
-            == Venta.MetodoPago.EFECTIVO
-        ):
-
-            if monto_recibido < total_final:
-
-                # Normalmente no debería ocurrir,
-                # pero protege contra un cambio
-                # inesperado en precios/promociones.
-
-                raise ValidationError(
-                    "El monto recibido es menor "
-                    "al total definitivo."
+            if existente is not None:
+                return self._responder_venta_existente(
+                    request,
+                    existente,
+                    pos_data=pos_data,
+                    es_ajax=es_ajax,
                 )
-
-            venta.efectivo = (
-                total_final
+            raise
+        except ValidationError as exc:
+            mensaje = " ".join(exc.messages)
+            if es_ajax:
+                return self._responder_error_cobro(
+                    request,
+                    mensaje,
+                    status=400,
+                    es_ajax=True,
+                    reintentable=True,
+                )
+            messages.error(request, mensaje)
+            return render(
+                request,
+                self.template_name,
+                self._contexto_cobro(pos_data, calculo, form, str(identificador)),
+                status=400,
             )
 
-            venta.tarjeta = (
-                Decimal("0.00")
-            )
-
-            venta.monto_recibido = (
-                monto_recibido
-            )
-
-            venta.cambio = (
-                monto_recibido
-                - total_final
-            )
-
-
-        elif (
-            forma_pago
-            == Venta.MetodoPago.TARJETA
-        ):
-
-            venta.efectivo = (
-                Decimal("0.00")
-            )
-
-            venta.tarjeta = (
-                total_final
-            )
-
-            venta.monto_recibido = (
-                Decimal("0.00")
-            )
-
-            venta.cambio = (
-                Decimal("0.00")
-            )
-
-
-        else:
-
-            venta.efectivo = (
-                Decimal("0.00")
-            )
-
-            venta.tarjeta = (
-                Decimal("0.00")
-            )
-
-            venta.monto_recibido = (
-                Decimal("0.00")
-            )
-
-            venta.cambio = (
-                Decimal("0.00")
-            )
-
-
-        # ==========================================
-        # VALIDAR VENTA
-        # ==========================================
-
-        venta.full_clean()
-
-        venta.save(
-            update_fields=[
-                "efectivo",
-                "tarjeta",
-                "monto_recibido",
-                "cambio",
-                "updated_at",
-            ]
-        )
-
-
-        # ==========================================
-        # LIMPIAR SESIÓN
-        # ==========================================
-
-        request.session.pop(
-            "pos_venta",
-            None
-        )
-
-        request.session.pop(
-            "pos_pago",
-            None
-        )
-
-        request.session.modified = True
-
-
-        # ==========================================
-        # ÉXITO
-        # ==========================================
-
-        return redirect(
-            "ventas:pos_exito",
-            venta_id=venta.id
-        )
+        self._limpiar_sesion_pos(request)
+        return self._responder_exito_cobro(venta, es_ajax=es_ajax)
 
 
 class POSVentaExitosaView(SucursalPermissionMixin, LoginRequiredMixin, View):

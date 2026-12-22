@@ -1,4 +1,4 @@
-<!doctype html>
+{% load static %}<!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Ventas de hoy</title>
 <script>if(/\biPad\b/i.test(navigator.userAgent)||(/Macintosh/i.test(navigator.userAgent)&&!/iPhone|iPod|Android|Mobile/i.test(navigator.userAgent)&&navigator.maxTouchPoints>1))location.replace("{% url 'dashboard:home' %}");</script>
@@ -60,6 +60,15 @@
 .badge-anulada{background:#fee2e2;color:#991b1b!important}
 .empty-state{background:white;border-radius:12px;padding:24px 16px;text-align:center;color:#475569;box-shadow:0 1px 3px #0001;margin:0}
 .empty-note{margin:0 0 12px;font-size:.9rem;color:#475569}
+.charts-section{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:16px}
+.chart-card{min-width:0;overflow:hidden}
+.chart-head{margin-bottom:12px}
+.chart-head h2{margin:0;font-size:1rem;color:#0f172a}
+.chart-head p{margin:4px 0 0;font-size:.82rem;color:#64748b}
+.chart-wrap{position:relative;width:100%;max-width:100%;height:230px;min-width:0}
+.chart-wrap canvas{display:block;max-width:100%}
+.chart-empty{margin:4px 0 0;padding:20px 12px;border-radius:10px;background:#f8fafc;color:#64748b;font-size:.9rem;text-align:center}
+@media(max-width:380px){.chart-wrap{height:210px}}
 .bottom-nav{position:fixed;left:0;right:0;bottom:0;z-index:20;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:white;border-top:1px solid #cbd5e1;box-shadow:0 -2px 10px #0001;padding-bottom:env(safe-area-inset-bottom)}
 .bottom-nav a{display:flex;align-items:center;justify-content:center;min-height:54px;padding:8px 6px;text-decoration:none;font-size:.9rem;font-weight:600;color:#475569;border-top:3px solid transparent;text-align:center}
 .bottom-nav a.active{color:#0f766e;background:#f0fdfa;border-top-color:#0f766e}
@@ -73,11 +82,11 @@
 <a href="?seccion=resumen{% if seleccion %}&sucursal={{ seleccion }}{% endif %}"{% if seccion == 'resumen' %} class="active" aria-current="page"{% endif %}>Resumen</a>
 <a href="?seccion=sucursales{% if seleccion %}&sucursal={{ seleccion }}{% endif %}"{% if seccion == 'sucursales' %} class="active" aria-current="page"{% endif %}>Sucursales</a>
 <a href="?seccion=transacciones{% if seleccion %}&sucursal={{ seleccion }}{% endif %}"{% if seccion == 'transacciones' %} class="active" aria-current="page"{% endif %}>Transacciones</a>
-</nav><script>
+</nav>{% if seccion == 'resumen' %}<script src="{% static 'core/vendor/chartjs/chart.umd.min.js' %}"></script><script src="{% static 'core/js/erp_charts.js' %}"></script>{% endif %}<script>
 (()=>{const body=document.body,summary=document.getElementById('summary'),error=document.getElementById('error'),privacy=document.getElementById('privacy'),refresh=document.getElementById('refresh');
 if(privacy)privacy.addEventListener('click',()=>{const hidden=body.classList.toggle('private');privacy.setAttribute('aria-pressed',String(!hidden));privacy.setAttribute('aria-label',hidden?'Mostrar importes':'Ocultar importes');privacy.textContent=hidden?'👁 Mostrar':'🙈 Ocultar'});
 summary.addEventListener('change',event=>{if(event.target.id!=='sucursal')return;const url=new URL(location.href);if(event.target.value)url.searchParams.set('sucursal',event.target.value);else url.searchParams.delete('sucursal');url.searchParams.delete('fragmento');location.assign(url)});
-async function update(){if(refresh.disabled)return;refresh.disabled=true;try{const url=new URL(location.href);url.searchParams.set('fragmento','1');const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{'X-Requested-With':'XMLHttpRequest'}});if(!response.ok)throw Error();const html=await response.text();summary.innerHTML=html;error.textContent=''}catch(_){error.textContent='No se pudo actualizar. Se muestran los datos de la última consulta exitosa.'}finally{refresh.disabled=false}}
+async function update(){if(refresh.disabled)return;refresh.disabled=true;try{const url=new URL(location.href);url.searchParams.set('fragmento','1');const response=await fetch(url,{credentials:'same-origin',cache:'no-store',headers:{'X-Requested-With':'XMLHttpRequest'}});if(!response.ok)throw Error();const html=await response.text();if(window.ERPCharts)window.ERPCharts.destroyAll(summary);summary.innerHTML=html;if(window.ERPCharts)window.ERPCharts.mountAll(summary);error.textContent=''}catch(_){error.textContent='No se pudo actualizar. Se muestran los datos de la última consulta exitosa.'}finally{refresh.disabled=false}}
 refresh.addEventListener('click',update);setInterval(()=>{if(!document.hidden)update()},60000);
 })();
 </script></body></html>
