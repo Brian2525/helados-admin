@@ -68,9 +68,42 @@
                             </tbody>
                         </table>
                     </div>
+                    {% if tabla.proveedores or tabla.proveedores_sucursal %}
+                        <div class="mt-4" data-modos-pedido>
+                            <label class="text-sm font-medium text-gray-700">Tipo de pedido
+                                <select data-modo class="ml-2 rounded border border-gray-300 px-2 py-1">
+                                    <option value="consolidado">Consolidado · toda la empresa</option>
+                                    <option value="sucursal">Por sucursal</option>
+                                </select>
+                            </label>
+                            <p class="mt-1 text-xs text-gray-600">Por sucursal, cada cantidad se redondea hacia arriba a presentaciones completas.</p>
+                            <div data-modo-panel="consolidado">
+                                {% for grupo in tabla.proveedores %}{% include 'compras/_pedido_proveedor.html' %}{% endfor %}
+                            </div>
+                            <div data-modo-panel="sucursal" hidden>
+                                {% for grupo in tabla.proveedores_sucursal %}{% include 'compras/_pedido_proveedor.html' %}{% endfor %}
+                            </div>
+                        </div>
+                    {% endif %}
+                    {% if tabla.sin_proveedor %}
+                        <div class="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
+                            <h4 class="font-semibold text-amber-900">Insumos sin proveedor activo</h4>
+                            {% for item in tabla.sin_proveedor %}
+                                <p class="mt-1 text-sm">{{ item.variante.producto.nombre }} · {{ item.variante.nombre }}</p>
+                            {% endfor %}
+                            {% if user.is_staff %}<a class="mt-2 inline-block text-sm text-blue-700 underline" href="{% url 'admin:compras_configuracioncomprainsumo_changelist' %}?empresa__id__exact={{ tabla.empresa.pk }}">Configurar proveedores</a>{% endif %}
+                        </div>
+                    {% endif %}
                 </div>
             {% empty %}
                 <p class="mt-3 text-sm text-gray-600">No hay insumos configurados para recomendación en esta empresa.</p>
+            {% endfor %}
+            {% for grupo in sin_configurar %}
+                <div class="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
+                    <h3 class="font-semibold text-amber-900">{{ grupo.empresa.nombre }} · Insumos sin proveedor configurado</h3>
+                    {% for variante in grupo.variantes %}<p class="mt-1 text-sm">{{ variante.producto.nombre }} · {{ variante.nombre }}</p>{% endfor %}
+                    {% if user.is_staff %}<a class="mt-2 inline-block text-sm text-blue-700 underline" href="{% url 'admin:compras_configuracioncomprainsumo_add' %}?empresa={{ grupo.empresa.pk }}">Configurar proveedor</a>{% endif %}
+                </div>
             {% endfor %}
 
             <div class="mt-4 flex flex-wrap gap-4 text-sm">
@@ -85,4 +118,54 @@
             </div>
         </section>
 </div>
+<script>
+function prepararPedido(grupo) {
+    const lineas = [];
+    for (const entrada of grupo.querySelectorAll('[data-cantidad]')) {
+        const cantidad = Number(entrada.value);
+        if (!Number.isSafeInteger(cantidad) || cantidad < 0 || entrada.value.trim() === '') {
+            throw new Error('Ingrese cantidades enteras de cero o más.');
+        }
+        if (cantidad === 0) continue;
+        const producto = entrada.nextElementSibling;
+        lineas.push({cantidad, presentacion: producto.dataset.presentacion, producto: producto.dataset.producto});
+    }
+    if (!lineas.length) throw new Error('Agregue al menos una cantidad mayor que cero.');
+    return lineas;
+}
+
+function textoPedido(lineas, sucursal) {
+    const detalle = lineas.map(linea => `- ${linea.cantidad} ${linea.presentacion}${linea.cantidad === 1 ? '' : 's'} de ${linea.producto}.`).join('\n');
+    const destino = sucursal ? ` para la sucursal ${sucursal}` : '';
+    return `Hola, buen día.\n\nMe gustaría realizar el siguiente pedido${destino}:\n\n${detalle}\n\n¿Me podría indicar el monto total a cubrir, por favor?\n\nQuedo al pendiente de sus comentarios. Muchas gracias.`;
+}
+
+document.querySelectorAll('[data-modos-pedido]').forEach(contenedor => {
+    contenedor.querySelector('[data-modo]').addEventListener('change', evento => {
+        contenedor.querySelectorAll('[data-modo-panel]').forEach(panel => {
+            panel.hidden = panel.dataset.modoPanel !== evento.target.value;
+        });
+    });
+});
+
+document.querySelectorAll('[data-pedido-proveedor]').forEach(grupo => {
+    grupo.addEventListener('click', async evento => {
+        const accion = evento.target.closest('[data-accion]');
+        if (!accion || accion.disabled) return;
+        const error = grupo.querySelector('[data-error]');
+        error.classList.add('hidden');
+        try {
+            const mensaje = textoPedido(prepararPedido(grupo), grupo.dataset.sucursal);
+            if (accion.dataset.accion === 'copiar') {
+                await navigator.clipboard.writeText(mensaje);
+            } else {
+                window.open(`https://wa.me/${grupo.dataset.telefono}?text=${encodeURIComponent(mensaje)}`, '_blank', 'noopener,noreferrer');
+            }
+        } catch (e) {
+            error.textContent = e.message;
+            error.classList.remove('hidden');
+        }
+    });
+});
+</script>
 {% endblock %}

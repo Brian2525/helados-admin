@@ -35,7 +35,7 @@ from apps.ventas.services import calcular_totales_pos, reporte_ventas_periodo
 class RecomendacionesDashboardTests(TestCase):
     def setUp(self):
         self.dueno = User.objects.create_user(username="dueno")
-        PerfilUsuario.objects.create(usuario=self.dueno, administracion=True)
+        PerfilUsuario.objects.filter(usuario=self.dueno).update(administracion=True)
         self.empresa = Empresa.objects.create(nombre="Helados", propietario=self.dueno)
         self.centro = Sucursal.objects.create(nombre="Centro", empresa=self.empresa)
         self.norte = Sucursal.objects.create(nombre="Norte", empresa=self.empresa)
@@ -135,7 +135,7 @@ class RecomendacionesDashboardTests(TestCase):
 
     def test_sin_acceso_completo_no_publica_cantidad_parcial(self):
         encargado = User.objects.create_user(username="encargado")
-        PerfilUsuario.objects.create(usuario=encargado, administracion=True)
+        PerfilUsuario.objects.filter(usuario=encargado).update(administracion=True)
         self.centro.usuarios.add(encargado)
         self.client.force_login(encargado)
         with patch("apps.compras.queries_recomendacion.sugerencia_compra_centralizada") as calcular:
@@ -148,7 +148,7 @@ class RecomendacionesDashboardTests(TestCase):
 
     def test_respeta_permiso_del_dashboard(self):
         usuario = User.objects.create_user(username="sin_permiso")
-        PerfilUsuario.objects.create(usuario=usuario, administracion=False)
+        PerfilUsuario.objects.filter(usuario=usuario).update(administracion=False)
         self.centro.usuarios.add(usuario)
         self.client.force_login(usuario)
         self.assertEqual(self.client.get(self.url).status_code, 403)
@@ -156,13 +156,12 @@ class RecomendacionesDashboardTests(TestCase):
 
     def test_usuario_sin_perfil_administrativo_no_ve_recomendaciones(self):
         usuario = User.objects.create_user(username="sin_perfil")
+        PerfilUsuario.objects.filter(usuario=usuario).delete()
         self.centro.usuarios.add(usuario)
         self.client.force_login(usuario)
         self.assertEqual(self.client.get(reverse("compras:recomendaciones")).status_code, 403)
         dashboard = self.client.get(self.url)
-        self.assertEqual(dashboard.status_code, 200)
-        self.assertNotContains(dashboard, 'id="que-pedir-hoy"')
-        self.assertNotIn("Compras", [item["titulo"] for item in dashboard.context["sidebar_menu"]])
+        self.assertEqual(dashboard.status_code, 403)
 
     def test_empresa_activa_sin_configuracion_explica_por_que_esta_vacio(self):
         otra = Empresa.objects.create(nombre="Otra empresa", propietario=self.dueno)
@@ -175,11 +174,45 @@ class RecomendacionesDashboardTests(TestCase):
         self.assertContains(respuesta, reverse("sucursales:empresas"))
         self.assertNotContains(respuesta, "DEMO Base de helado")
 
+    def test_agrupa_por_proveedor_y_aisla_empresa_activa(self):
+        segundo = Proveedor.objects.create(propietario=self.dueno, nombre="Segundo", telefono="+52 5512345678")
+        chocolate = VarianteProducto.objects.create(producto=self.variante.producto, nombre="Chocolate", unidad_medida="l")
+        ConfiguracionCompraInsumo.objects.create(empresa=self.empresa, variante=chocolate, proveedor=segundo, plazo_entrega_dias=2, presentacion_compra=18)
+        otra_empresa = Empresa.objects.create(nombre="Otra", propietario=self.dueno)
+        otra_sucursal = Sucursal.objects.create(nombre="Otra sucursal", empresa=otra_empresa)
+        ConfiguracionCompraInsumo.objects.create(empresa=otra_empresa, variante=self.variante, proveedor=segundo, plazo_entrega_dias=2, presentacion_compra=18)
+        self.client.force_login(self.dueno)
+        sesion = self.client.session
+        sesion["empresa_activa_id"] = self.empresa.pk
+        sesion.save()
+
+        def calcular(sucursales, variante):
+            return {"variante": variante, "proveedor": self.proveedor if variante == self.variante else segundo,
+                    "pedir_hoy": True, "cantidad_presentaciones": 2, "nombre_presentacion": "caja",
+                    "motivo_revision": None, "sucursales": []}
+
+        with patch("apps.compras.queries_recomendacion.sugerencia_compra_centralizada", side_effect=calcular):
+            respuesta = self.client.get(reverse("compras:recomendaciones"))
+        self.assertEqual(len(respuesta.context["tablas_compra"]), 1)
+        self.assertEqual(len(respuesta.context["tablas_compra"][0]["proveedores"]), 2)
+        self.assertContains(respuesta, 'data-telefono="525512345678"')
+        self.assertNotContains(respuesta, otra_sucursal.nombre)
+        self.assertNotContains(respuesta, 'href="https://wa.me/')
+
+    def test_proveedor_inactivo_y_telefono_invalido(self):
+        self.proveedor.activo = False
+        self.proveedor.save()
+        self.client.force_login(self.dueno)
+        respuesta = self.client.get(reverse("compras:recomendaciones"))
+        self.assertEqual(respuesta.context["tablas_compra"][0]["proveedores"], [])
+        self.assertEqual(len(respuesta.context["tablas_compra"][0]["sin_proveedor"]), 1)
+        self.assertContains(respuesta, "Insumos sin proveedor activo")
+
 
 class VentasHoyTests(TestCase):
     def setUp(self):
         self.admin = User.objects.create_user(username="admin_hoy")
-        PerfilUsuario.objects.create(usuario=self.admin, administracion=True)
+        PerfilUsuario.objects.filter(usuario=self.admin).update(administracion=True)
         self.empresa = Empresa.objects.create(nombre="Empresa hoy", propietario=self.admin)
         self.centro = Sucursal.objects.create(nombre="Centro", empresa=self.empresa)
         self.norte = Sucursal.objects.create(nombre="Norte", empresa=self.empresa)
@@ -202,7 +235,7 @@ class VentasHoyTests(TestCase):
     def test_permiso_y_sucursal_ajena(self):
         self.assertEqual(self.client.get(self.url).status_code, 302)
         usuario = User.objects.create_user(username="sin_admin_hoy")
-        PerfilUsuario.objects.create(usuario=usuario, administracion=False)
+        PerfilUsuario.objects.filter(usuario=usuario).update(administracion=False)
         self.client.force_login(usuario)
         self.assertEqual(self.client.get(self.url).status_code, 403)
         self.client.force_login(self.admin)
@@ -266,7 +299,7 @@ class VentasHoyTests(TestCase):
 
     def test_inicio_movil_no_redirige_a_usuario_sin_administracion(self):
         usuario = User.objects.create_user(username="vendedor_movil")
-        PerfilUsuario.objects.create(usuario=usuario, ventas=True)
+        PerfilUsuario.objects.filter(usuario=usuario).update(ventas=True)
         self.client.force_login(usuario)
         respuesta = self.client.get(reverse("inicio"), HTTP_USER_AGENT="Mozilla/5.0 (Linux; Android 14; Mobile)")
         self.assertRedirects(respuesta, reverse("ventas:pos_nueva_venta"), fetch_redirect_response=False)
@@ -281,7 +314,7 @@ class VentasHoyTests(TestCase):
         self.assertRedirects(self.client.get(self.url, **agente_ipad), reverse("dashboard:home"), fetch_redirect_response=False)
 
         sin_admin = User.objects.create_user(username="sin_admin_ipad")
-        PerfilUsuario.objects.create(usuario=sin_admin, administracion=False)
+        PerfilUsuario.objects.filter(usuario=sin_admin).update(administracion=False)
         self.client.force_login(sin_admin)
         self.assertEqual(self.client.get(self.url, **agente_ipad).status_code, 403)
 
@@ -505,7 +538,7 @@ class VentasHoyTests(TestCase):
 
     def test_permisos_por_sucursal_y_empresa_en_todas_las_secciones(self):
         encargado = User.objects.create_user(username="encargado_hoy")
-        PerfilUsuario.objects.create(usuario=encargado, administracion=True)
+        PerfilUsuario.objects.filter(usuario=encargado).update(administracion=True)
         self.centro.usuarios.add(encargado)
 
         self.venta(self.centro, "50.00")
@@ -526,7 +559,7 @@ class VentasHoyTests(TestCase):
         self.assertEqual(tx_resp.context["transacciones"][0].sucursal, self.centro)
 
         sin_admin = User.objects.create_user(username="solo_pos_hoy")
-        PerfilUsuario.objects.create(usuario=sin_admin, administracion=False, ventas=True)
+        PerfilUsuario.objects.filter(usuario=sin_admin).update(administracion=False, ventas=True)
         self.centro.usuarios.add(sin_admin)
         self.client.force_login(sin_admin)
         for seccion in ("sucursales", "transacciones"):
@@ -669,7 +702,7 @@ class VentasHoyTests(TestCase):
 
     def test_graficas_sin_ventas_y_aislamiento_por_sucursal_autorizada(self):
         encargado = User.objects.create_user(username="encargado_graficas")
-        PerfilUsuario.objects.create(usuario=encargado, administracion=True)
+        PerfilUsuario.objects.filter(usuario=encargado).update(administracion=True)
         self.centro.usuarios.add(encargado)
 
         self.venta(self.norte, "200.00")
@@ -724,7 +757,7 @@ class VentasHoyTests(TestCase):
 class DashboardSucursalAdministrativaTests(TestCase):
     def setUp(self):
         self.dueno = User.objects.create_user(username="dueno_dash_adm")
-        PerfilUsuario.objects.create(usuario=self.dueno, administracion=True)
+        PerfilUsuario.objects.filter(usuario=self.dueno).update(administracion=True)
         self.empresa = Empresa.objects.create(nombre="Empresa Dash", propietario=self.dueno)
         self.operativa = Sucursal.objects.create(
             nombre="Sucursal Centro",

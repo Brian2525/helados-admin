@@ -6,6 +6,7 @@ from apps.sucursales.acceso import (
 from apps.compras.models import Proveedor
 from django.shortcuts import redirect
 from django.core.exceptions import PermissionDenied
+from apps.core.permissions import tiene_permiso_operacion
 
 
 
@@ -82,6 +83,9 @@ class ModulePermissionMixin:
 
     def dispatch(self, request, *args, **kwargs):
 
+        if not request.user.is_authenticated:
+            return super().dispatch(request, *args, **kwargs)
+
         if request.user.is_superuser:
             return super().dispatch(
                 request,
@@ -91,19 +95,36 @@ class ModulePermissionMixin:
 
         perfil = getattr(request.user, "perfil", None)
 
-        if perfil is not None:
-            if not getattr(
-                perfil,
-                self.module_permission,
-                False
-            ):
-                raise PermissionDenied
+        if perfil is None or not getattr(perfil, self.module_permission, False):
+            raise PermissionDenied
 
         return super().dispatch(
             request,
             *args,
             **kwargs
         )
+
+
+class PermisoOperacionSucursalMixin:
+    permiso_operacion = None
+    modulos_operacion = ()
+
+    def validar_operacion(self, request):
+        if not tiene_permiso_operacion(
+            request.user,
+            permiso=self.permiso_operacion,
+            sucursal=request.sucursal_activa,
+            modulos=self.modulos_operacion,
+        ):
+            raise PermissionDenied
+
+    def get(self, request, *args, **kwargs):
+        self.validar_operacion(request)
+        return super().get(request, *args, **kwargs)
+
+    def post(self, request, *args, **kwargs):
+        self.validar_operacion(request)
+        return super().post(request, *args, **kwargs)
 
 
 

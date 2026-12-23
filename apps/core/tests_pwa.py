@@ -37,7 +37,7 @@ class InstalacionTests(TestCase):
         ]:
             with self.subTest(permiso=permiso):
                 usuario = get_user_model().objects.create_user(username=permiso)
-                PerfilUsuario.objects.create(usuario=usuario, **{permiso: True})
+                PerfilUsuario.objects.filter(usuario=usuario).update(**{permiso: True})
                 sucursal = Sucursal.objects.create(nombre=permiso)
                 sucursal.usuarios.add(usuario)
                 self.client.force_login(usuario)

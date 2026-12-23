@@ -165,9 +165,7 @@ class VentasHoyView(ModulePermissionMixin, SucursalPermissionMixin, LoginRequire
         if seccion not in self.SECCIONES:
             seccion = "resumen"
 
-        sucursales = list(
-            sucursales_operativas(self.get_sucursales_usuario()).order_by("nombre", "pk")
-        )
+        sucursales = list(sucursales_operativas(self.get_sucursales_usuario()).order_by("nombre", "pk"))
         sucursal_ids = [s.pk for s in sucursales]
         seleccion = request.GET.get("sucursal", "")
         if seleccion and not any(str(s.pk) == seleccion for s in sucursales):

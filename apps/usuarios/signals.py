@@ -10,6 +10,4 @@ def crear_perfil(sender, instance, created, **kwargs):
 
     if created:
 
-        PerfilUsuario.objects.create(
-            usuario=instance
-        )
+        PerfilUsuario.objects.get_or_create(usuario=instance)

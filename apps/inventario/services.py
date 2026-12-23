@@ -7,6 +7,7 @@ from apps.ventas.models import VentaDetalle, Venta
 from apps.inventario.models import VarianteProducto, InventarioDiario, Receta, MovimientoInventario, InventarioInicialAutorizado
 from  django.core.exceptions    import ValidationError, PermissionDenied
 from apps.sucursales.models import Sucursal
+from apps.core.permissions import tiene_permiso_operacion
 
 
 
@@ -324,6 +325,10 @@ def registrar_entrada_inventario(
     usuario,
     observaciones="",
 ):
+    if not tiene_permiso_operacion(
+        usuario, sucursal=sucursal, modulos=("ventas", "inventario", "supervisor")
+    ):
+        raise PermissionDenied("No tienes permiso para recibir mercancía.")
 
     cantidad = Decimal(str(cantidad))
 
@@ -634,9 +639,10 @@ def realizar_recuento(
     observaciones="",
 ):
 
-    # 1. Validar permiso
-    if not usuario.has_perm(
-        "inventario.realizar_recuento_inventario"
+    # 1. Validar permiso y sucursal antes de cualquier movimiento.
+    sucursal = Sucursal.objects.filter(pk=sucursal_id).first()
+    if not tiene_permiso_operacion(
+        usuario, "inventario.realizar_recuento_inventario", sucursal
     ):
         raise PermissionDenied(
             "No tienes permiso para realizar recuentos."

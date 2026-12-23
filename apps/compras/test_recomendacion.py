@@ -7,6 +7,7 @@ from django.test import TestCase
 
 from apps.compras.models import ConfiguracionCompraInsumo, Proveedor
 from apps.compras.services_recomendacion import sugerencia_compra_centralizada, sugerencia_compra_insumo
+from apps.compras.queries_recomendacion import tablas_recomendacion_compra
 from apps.inventario.models import Producto, VarianteProducto
 from apps.sucursales.models import Empresa, Sucursal
 
@@ -100,3 +101,19 @@ class SugerenciaCompraTests(TestCase):
             datos = sugerencia_compra_centralizada([self.sucursal, segunda], self.base)
         self.assertIsNone(datos["cantidad_sugerida"])
         self.assertIn("Norte", datos["motivo_revision"])
+
+    def test_pedido_por_sucursal_redondea_cada_necesidad_hacia_arriba(self):
+        segunda = Sucursal.objects.create(nombre="Norte", empresa=self.empresa)
+        self.configurar(presentacion_compra=Decimal("10"))
+
+        def cobertura(sucursal, variante, instante=None):
+            return dict(sucursal=sucursal, variante=variante, semanas=[],
+                        promedio_diario=Decimal("1"), existencia_disponible=Decimal("2"),
+                        dias_cobertura=Decimal("2"), motivo_revision=None)
+
+        with patch("apps.compras.services_recomendacion.cobertura_semanal_insumo", side_effect=cobertura):
+            tabla = tablas_recomendacion_compra(Sucursal.objects.filter(pk__in=[self.sucursal.pk, segunda.pk]))[0]
+        self.assertEqual(tabla["proveedores"][0]["filas"][0]["cantidad_presentaciones"], 3)
+        grupos = tabla["proveedores_sucursal"]
+        self.assertEqual({grupo["sucursal"].pk for grupo in grupos}, {self.sucursal.pk, segunda.pk})
+        self.assertEqual([grupo["filas"][0]["cantidad_presentaciones"] for grupo in grupos], [2, 2])

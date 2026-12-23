@@ -1,0 +1,15 @@
+<div class="mt-4 rounded-lg border border-gray-200 p-4" data-pedido-proveedor data-telefono="{{ grupo.telefono_whatsapp }}" data-sucursal="{% if grupo.sucursal %}{{ grupo.sucursal.nombre }}{% endif %}">
+    <h4 class="font-semibold text-gray-800">Pedido para {{ grupo.proveedor.nombre }}{% if grupo.sucursal %} · {{ grupo.sucursal.nombre }}{% endif %}</h4>
+    {% for item in grupo.filas %}
+        <label class="mt-3 flex flex-wrap items-center gap-2 text-sm text-gray-700">
+            <input type="number" min="0" step="1" value="{{ item.cantidad_presentaciones }}" required class="w-20 rounded border border-gray-300 px-2 py-1" data-cantidad>
+            <span data-presentacion="{{ item.nombre_presentacion }}" data-producto="{{ item.variante.producto.nombre }} · {{ item.variante.nombre }}">{{ item.nombre_presentacion }}{{ item.cantidad_presentaciones|pluralize }} de {{ item.variante.producto.nombre }} · {{ item.variante.nombre }}</span>
+        </label>
+    {% endfor %}
+    <p class="mt-2 hidden text-sm text-red-700" role="alert" data-error></p>
+    <div class="mt-3 flex gap-2">
+        <button type="button" data-accion="copiar" class="rounded bg-blue-700 px-3 py-2 text-sm text-white">Copiar mensaje</button>
+        <button type="button" data-accion="whatsapp" {% if not grupo.telefono_whatsapp %}disabled title="Configure un teléfono válido para este proveedor"{% endif %} class="rounded bg-green-700 px-3 py-2 text-sm text-white disabled:cursor-not-allowed disabled:opacity-50">Abrir WhatsApp</button>
+    </div>
+    {% if not grupo.telefono_whatsapp %}<p class="mt-1 text-xs text-amber-800">Configure un teléfono válido para abrir WhatsApp.</p>{% endif %}
+</div>

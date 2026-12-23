@@ -37,8 +37,8 @@ class DisponibilidadVariantesSucursalTests(TestCase):
         cls.multi_owner = User.objects.create_user(username="multi_owner", password="secret")
         cls.superuser = User.objects.create_superuser(username="super_disp", password="secret")
 
-        PerfilUsuario.objects.create(usuario=cls.operador_a, ventas=True, administracion=False)
-        PerfilUsuario.objects.create(usuario=cls.vendedor_solo, ventas=True, administracion=False)
+        PerfilUsuario.objects.filter(usuario=cls.operador_a).update(ventas=True, administracion=False)
+        PerfilUsuario.objects.filter(usuario=cls.vendedor_solo).update(ventas=True, administracion=False)
 
         cls.empresa_a = Empresa.objects.create(nombre="Heladería A", propietario=cls.admin_a)
         cls.empresa_b = Empresa.objects.create(nombre="Heladería B", propietario=cls.admin_b)
@@ -439,7 +439,7 @@ class DisponibilidadVariantesSucursalTests(TestCase):
 
         # Usuario con perfil.administracion=True que solo es OPERADOR en Empresa A no puede gestionarla
         operador_con_perfil = User.objects.create_user(username="op_perfil_admin", password="secret")
-        PerfilUsuario.objects.create(usuario=operador_con_perfil, administracion=True)
+        PerfilUsuario.objects.filter(usuario=operador_con_perfil).update(administracion=True)
         EmpresaUsuario.objects.create(
             empresa=self.empresa_a,
             usuario=operador_con_perfil,
@@ -625,6 +625,7 @@ class DisponibilidadVariantesSucursalTests(TestCase):
         sucursal_admin.usuarios.add(self.vendedor_solo)
 
         # 1. En el listado de sucursales no muestra el enlace "Variantes POS" para la administrativa
+        PerfilUsuario.objects.filter(usuario=self.admin_a).update(administracion=True)
         self._iniciar_sesion(self.admin_a, empresa=self.empresa_a)
         resp_lista = self.client.get(reverse("sucursales:list"))
         self.assertEqual(resp_lista.status_code, 200)

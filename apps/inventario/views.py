@@ -61,6 +61,7 @@ from .forms import (
 )
 from .models import Producto, VarianteProducto, InventarioDiario, Receta, MovimientoInventario, InventarioInicialAutorizado, InventarioInicialDetalle
 from apps.sucursales.models import Sucursal
+from apps.sucursales.acceso import sucursales_operativas
 from apps.ventas.models import CierreDiario
 from apps.core.mixins import (
     SucursalQuerysetMixin,
@@ -68,6 +69,7 @@ from apps.core.mixins import (
     ModulePermissionMixin,
     SucursalActivaMixin,
     SucursalPermissionMixin,
+    PermisoOperacionSucursalMixin,
 )
 from .services import (
     consumo_teorico_periodo,
@@ -294,7 +296,7 @@ class InventarioDiarioView(SucursalPermissionMixin, LoginRequiredMixin, View):
     template_name = "inventario/inventario_diario/" "inventario_form.html"
 
     def get_sucursales(self):
-        return self.get_sucursales_usuario()
+        return sucursales_operativas(self.get_sucursales_usuario())
 
     def get_variantes_inventario(self, sucursal=None):
 
@@ -1084,8 +1086,9 @@ class MovimientoInventarioCatalogoView(
         return context
 
 
-class RecepcionMercanciaListView(MovimientoInventarioCatalogoView):
+class RecepcionMercanciaListView(PermisoOperacionSucursalMixin, MovimientoInventarioCatalogoView):
     template_name = "inventario/recepcion_list.html"
+    modulos_operacion = ("ventas", "inventario", "supervisor")
 
 
 class MermaListView(MovimientoInventarioCatalogoView):
@@ -1134,11 +1137,12 @@ class MovimientoInventarioConSaldoView(
         return redirect(self.success_url)
 
 
-class RecepcionMercanciaCreateView(MovimientoInventarioConSaldoView):
+class RecepcionMercanciaCreateView(PermisoOperacionSucursalMixin, MovimientoInventarioConSaldoView):
     template_name = "inventario/recepcion_form.html"
     form_class = RecepcionMercanciaForm
     success_url = "inventario:recepcion_list"
     mensaje_movimiento = "Se recibieron {cantidad} de {variante}."
+    modulos_operacion = ("ventas", "inventario", "supervisor")
 
     def form_valid(self, form):
         movimiento = registrar_entrada_inventario(
@@ -1177,6 +1181,14 @@ class CierreInventarioView(
 ):
 
     template_name = "inventario/cierre_inventario.html"
+
+    def dispatch(self, request, *args, **kwargs):
+        sucursal_id = request.session.get(self.session_key)
+        if sucursal_id and not sucursales_operativas(
+            self.get_sucursales_usuario()
+        ).filter(pk=sucursal_id).exists():
+            raise PermissionDenied
+        return super().dispatch(request, *args, **kwargs)
 
     def get_fecha(self):
         return timezone.localdate()
@@ -2023,9 +2035,8 @@ class AlertasInventarioPOSView(
             fecha = fecha_default
 
         # SUCURSALES AUTORIZADAS
-        sucursales = Sucursal.objects.filter(
-            pk__in=self.get_sucursales_usuario(),
-            activa=True,
+        sucursales = sucursales_operativas(
+            self.get_sucursales_usuario()
         ).order_by("nombre")
 
         # SUCURSAL SELECCIONADA

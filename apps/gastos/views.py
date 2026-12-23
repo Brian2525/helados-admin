@@ -37,7 +37,7 @@ from django.contrib import messages
 
 
 
-from apps.core.mixins import SucursalQuerysetMixin, SucursalFormMixin,SucursalPermissionMixin,ModulePermissionMixin, SucursalActivaMixin
+from apps.core.mixins import SucursalQuerysetMixin, SucursalFormMixin,SucursalPermissionMixin,ModulePermissionMixin, SucursalActivaMixin, PermisoOperacionSucursalMixin
 
 
 
@@ -176,9 +176,9 @@ class GastoCreateView(ModulePermissionMixin, SucursalQuerysetMixin, SucursalForm
     form_class = GastoForm
     template_name = "gastos/form.html"
     success_url = reverse_lazy("gastos:list")
-    module_permission = "ventas"
+    module_permission = "finanzas"
 
-class GastoUpdateView(SucursalQuerysetMixin, SucursalFormMixin, LoginRequiredMixin, UpdateView):
+class GastoUpdateView(ModulePermissionMixin, SucursalQuerysetMixin, SucursalFormMixin, LoginRequiredMixin, UpdateView):
     model = Gasto
     form_class = GastoForm
     template_name = "gastos/form.html"
@@ -471,9 +471,11 @@ class CajaChicaView(
     LoginRequiredMixin,
     SucursalPermissionMixin,
     SucursalActivaMixin,
+    PermisoOperacionSucursalMixin,
     View,
 ):
     template_name = "gastos/caja_chica.html"
+    modulos_operacion = ("ventas", "finanzas")
 
     def get_caja(self):
         return CajaChica.objects.filter(
@@ -514,14 +516,11 @@ class CajaChicaView(
             "movimientos": movimientos,
             "total_gastos": abs(total_gastos),
             "form": form or GastoCajaChicaForm(sucursal=self.request.sucursal_activa),
-            "puede_reponer": (
-                            self.request.user.is_superuser
-                            or (
-                                self.request.user.is_authenticated
-                                and self.request.sucursal_activa.propietario_id
-                                == self.request.user.pk
-                            )
-                        ),
+            "puede_reponer": tiene_permiso_operacion(
+                user=self.request.user,
+                permiso="gastos.puede_reponer_caja_chica",
+                sucursal=self.request.sucursal_activa,
+            ),
         }
 
     def get(self, request, *args, **kwargs):

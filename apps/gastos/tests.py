@@ -31,6 +31,9 @@ class CatalogosDeGastosTests(TestCase):
         cls.otra_sucursal = Sucursal.objects.create(nombre="Terminal", empresa=cls.otra_empresa)
         cls.anterior = Sucursal.objects.create(nombre="Legado", propietario=cls.operador)
         cls.sucursal.usuarios.add(cls.operador)
+        cls.operador.perfil.ventas = True
+        cls.operador.perfil.finanzas = True
+        cls.operador.perfil.save(update_fields=["ventas", "finanzas"])
         cls.generica = CategoriaGasto.objects.create(nombre="Renta general")
         cls.local = CategoriaGasto.objects.create(nombre="Congeladores", empresa=cls.empresa)
         cls.ajena = CategoriaGasto.objects.create(nombre="Refrigeradores ajenos", empresa=cls.otra_empresa)

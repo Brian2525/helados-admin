@@ -64,9 +64,6 @@ def sucursales_en_contexto(request):
     return sucursales
 
 
-def sucursales_operativas(queryset):
-    return queryset.filter(tipo=Sucursal.Tipo.OPERATIVA)
-
-
-def sucursales_operativas_en_contexto(request):
-    return sucursales_operativas(sucursales_en_contexto(request))
+def sucursales_operativas(sucursales):
+    """Restringe un queryset ya autorizado a sucursales operativas activas."""
+    return sucursales.filter(tipo=Sucursal.Tipo.OPERATIVA, activa=True)
