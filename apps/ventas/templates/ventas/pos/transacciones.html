@@ -1,293 +1,161 @@
 {% extends "core/base_pos.html" %}
 
-{% block title %}
-Transacciones
-{% endblock %}
+{% block title %}Transacciones{% endblock %}
 
-{% block page_title %}
-Transacciones
-{% endblock %}
+{% block page_title %}Transacciones{% endblock %}
 
 {% block content %}
-
-<div class="max-w-5xl mx-auto">
-
-    <!-- HEADER -->
-
-    <div
-        class="
-            flex
-            flex-col
-            sm:flex-row
-            sm:items-center
-            sm:justify-between
-            gap-4
-            mb-6
-        "
-    >
-
+<div class="mx-auto max-w-5xl space-y-5 pb-28">
+    <!-- Encabezado -->
+    <header class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-
-            <h1 class="text-2xl font-bold text-gray-900">
+            <h1 class="text-2xl font-bold tracking-tight text-slate-900">
                 Transacciones
             </h1>
-
-            <p class="text-gray-500 mt-1">
+            <p class="mt-1 text-sm text-slate-500">
                 Ventas registradas hoy
             </p>
-
         </div>
 
-
-        <div
-            class="
-                bg-gray-100
-                rounded-xl
-                px-4
-                py-3
-            "
-        >
-
-            <div class="text-xs text-gray-500">
-                Sucursal activa
-            </div>
-
-            <div class="font-bold text-gray-900 mt-1">
-                🏪 {{ sucursal_activa.nombre }}
-            </div>
-
-        </div>
-
-    </div>
-
-
-    <!-- TRANSACCIONES -->
-
-    <div
-        class="
-            bg-white
-            border
-            border-gray-200
-            rounded-2xl
-            overflow-hidden
-            shadow-sm
-        "
-    >
-
-
-
-        {% for venta in ventas %}
-
-            <div
-                class="
-                    flex
-                    items-center
-                    justify-between
-                    gap-4
-
-                    px-5
-                    py-4
-
-                    border-b
-                    border-gray-100
-
-                    last:border-b-0
-                "
-            >
-
-                <div>
-
-                    <div class="font-bold text-gray-900">
-                        Venta #{{ venta.id }}
-                    </div>
-
-
-                        {% for detalle in venta.detalles.all %}
-
-    <div class="mt-2">
-
-        <!-- PRODUCTO -->
-        <div class="text-sm text-gray-600">
-
-            {{ detalle.cantidad|floatformat:"-2" }}
-            ×
-            {{ detalle.producto_nombre }}
-
-            {% if detalle.variante_nombre %}
-                · {{ detalle.variante_nombre }}
-            {% endif %}
-
-            <span class="text-gray-400">
-                · ${{ detalle.subtotal|floatformat:2 }}
+        <div class="inline-flex items-center gap-3 self-start rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-sm sm:self-auto">
+            <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-700">
+                <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 9l1.5-5h15L21 9"/>
+                    <path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/>
+                    <path d="M5 12v8h14v-8"/>
+                </svg>
             </span>
-
-        </div>
-
-        <!-- MODIFICADORES -->
-        {% if detalle.modificadores.all %}
-
-            <div class="
-                ml-3
-                mt-1
-                pl-3
-                border-l-2
-                border-[#9FDDED]
-                space-y-0.5
-            ">
-
-                {% for modificador in detalle.modificadores.all %}
-
-                    <div class="flex flex-wrap items-center gap-1 text-xs">
-
-                        <span class="font-medium text-[#0098CE]">
-                            {{ modificador.nombre }}
-                        </span>
-
-                        {% if modificador.precio_extra > 0 %}
-
-                            <span class="text-gray-500">
-                                (+${{ modificador.precio_extra|floatformat:2 }} c/u)
-                            </span>
-
-                        {% endif %}
-
-                    </div>
-
-                {% endfor %}
-
+            <div class="min-w-0">
+                <div class="text-xs font-medium uppercase tracking-wide text-slate-500">
+                    Sucursal activa
+                </div>
+                <div class="truncate text-sm font-bold text-slate-900">
+                    {{ sucursal_activa.nombre }}
+                </div>
             </div>
+        </div>
+    </header>
 
-        {% endif %}
+    <!-- Mensajes de Django -->
+    {% if messages %}
+        <div class="space-y-2">
+            {% for message in messages %}
+                <div role="{% if message.level_tag == 'error' %}alert{% else %}status{% endif %}"
+                     aria-live="{% if message.level_tag == 'error' %}assertive{% else %}polite{% endif %}"
+                     class="rounded-xl border px-4 py-3 text-sm font-medium
+                     {% if message.level_tag == 'error' %}border-red-200 bg-red-50 text-red-800
+                     {% elif message.level_tag == 'warning' %}border-amber-200 bg-amber-50 text-amber-900
+                     {% elif message.level_tag == 'success' %}border-emerald-200 bg-emerald-50 text-emerald-800
+                     {% else %}border-sky-200 bg-sky-50 text-sky-900{% endif %}">
+                    {{ message }}
+                </div>
+            {% endfor %}
+        </div>
+    {% endif %}
 
-    </div>
-
-{% endfor %}
-
-
-
-                    <div class="text-sm text-gray-500 mt-1">
-
-                        {{ venta.fecha_hora|date:"H:i" }}
-
-                        {% if venta.usuario %}
-                            · {{ venta.usuario }}
+    <!-- Listado de transacciones -->
+    <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-label="Transacciones del día">
+        {% for venta in ventas %}
+            <article class="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 last:border-b-0 sm:flex-row sm:items-start sm:justify-between sm:px-5">
+                <div class="min-w-0 flex-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h2 class="text-base font-bold tabular-nums text-slate-900">
+                            Venta #{{ venta.id }}
+                        </h2>
+                        {% if venta.estado == "anulada" %}
+                            <span class="inline-flex items-center rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-xs font-semibold text-red-800">
+                                Anulada
+                            </span>
+                        {% else %}
+                            <span class="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                                Confirmada
+                            </span>
                         {% endif %}
-
                     </div>
 
+                    <div class="mt-2 space-y-2">
+                        {% for detalle in venta.detalles.all %}
+                            <div>
+                                <div class="text-sm text-slate-700">
+                                    <span class="font-semibold tabular-nums text-slate-900">{{ detalle.cantidad|floatformat:"-2" }} ×</span>
+                                    {{ detalle.producto_nombre }}{% if detalle.variante_nombre %} · {{ detalle.variante_nombre }}{% endif %}
+                                    <span class="tabular-nums text-slate-500">· ${{ detalle.subtotal|floatformat:2 }}</span>
+                                </div>
 
-                    {% if venta.estado == "anulada" %}
+                                {% if detalle.modificadores.all %}
+                                    <div class="ml-3 mt-1 space-y-0.5 border-l-2 border-sky-200 pl-3">
+                                        {% for modificador in detalle.modificadores.all %}
+                                            <div class="flex flex-wrap items-center gap-1 text-xs">
+                                                <span class="font-medium text-sky-700">
+                                                    {{ modificador.nombre }}
+                                                </span>
+                                                {% if modificador.precio_extra > 0 %}
+                                                    <span class="tabular-nums text-slate-500">
+                                                        (+${{ modificador.precio_extra|floatformat:2 }} c/u)
+                                                    </span>
+                                                {% endif %}
+                                            </div>
+                                        {% endfor %}
+                                    </div>
+                                {% endif %}
+                            </div>
+                        {% endfor %}
+                    </div>
 
-                        <span
-                            class="
-                                inline-block
-                                mt-2
-
-                                text-xs
-                                font-medium
-
-                                bg-red-100
-                                text-red-700
-
-                                px-2
-                                py-1
-
-                                rounded-full
-                            "
-                        >
-                            Anulada
-                        </span>
-
-                    {% endif %}
-
+                    <div class="mt-2.5 text-xs tabular-nums text-slate-500">
+                        {{ venta.fecha_hora|date:"H:i" }}{% if venta.usuario %} · {{ venta.usuario }}{% endif %}
+                    </div>
                 </div>
 
-
-                <div class="text-right">
-
-                    <div
-                        class="
-                            text-xl
-                            font-bold
-                            text-gray-900
-                        "
-                    >
-                        ${{ venta.total }}
-                    </div>
-
-                    {% if venta.metodo_pago %}
-
-                        <div class="text-sm text-gray-500 mt-1">
-                            {{ venta.get_metodo_pago_display }}
+                <div class="flex shrink-0 flex-row items-center justify-between gap-3 border-t border-slate-100 pt-3 sm:flex-col sm:items-end sm:border-t-0 sm:pt-0">
+                    <div class="text-left sm:text-right">
+                        <div class="whitespace-nowrap text-xl font-bold tabular-nums {% if venta.estado == 'anulada' %}text-slate-400 line-through{% else %}text-slate-900{% endif %}">
+                            ${{ venta.total|floatformat:2 }}
                         </div>
-
-                    {% endif %}
+                        {% if venta.metodo_pago %}
+                            <div class="mt-0.5 text-xs font-medium text-slate-500">
+                                {{ venta.get_metodo_pago_display }}
+                            </div>
+                        {% endif %}
+                    </div>
 
                     {% if puede_anular and venta.estado == "confirmada" %}
-
-                        <a
-                            href="{% url 'ventas:venta_anular' venta.pk %}"
-                            class="
-                                mt-2
-                                inline-flex
-                                items-center
-                                justify-center
-                                gap-2
-                                rounded-xl
-                                border border-red-200
-                                bg-red-50
-                                px-3 py-2
-                                text-xs
-                                font-semibold
-                                text-red-700
-                                transition
-                                hover:bg-red-100
-                                active:bg-red-200
-                            "
-                        >
-                            <i
-                                data-lucide="receipt-x"
-                                class="h-4 w-4"
-                            ></i>
-
+                        <a href="{% url 'ventas:venta_anular' venta.pk %}"
+                           class="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-100 active:scale-[0.98] touch-manipulation focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600">
+                            <svg class="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/>
+                                <path d="m14.5 9.5-5 5"/>
+                                <path d="m9.5 9.5 5 5"/>
+                            </svg>
                             Anular venta
                         </a>
-
                     {% endif %}
-
-
                 </div>
-
-            </div>
-
+            </article>
         {% empty %}
-
-            <div class="text-center py-16">
-
-                <div class="text-4xl mb-3">
-                    🧾
+            <div class="px-6 py-14 text-center">
+                <div class="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-500">
+                    <svg class="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/>
+                        <path d="M8 7h8"/>
+                        <path d="M8 11h8"/>
+                        <path d="M8 15h5"/>
+                    </svg>
                 </div>
-
-                <div class="font-medium text-gray-600">
+                <p class="text-base font-semibold text-slate-800">
                     No hay transacciones hoy
-                </div>
-
-                <div class="text-sm text-gray-400 mt-1">
+                </p>
+                <p class="mt-1 text-sm text-slate-500">
                     Las ventas aparecerán aquí.
-                </div>
-
+                </p>
+                <a href="{% url 'ventas:pos_nueva_venta' %}"
+                   class="mt-5 inline-flex min-h-12 items-center justify-center rounded-xl bg-sky-700 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-sky-800 active:scale-[0.98] touch-manipulation focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">
+                    Ir a nueva venta
+                </a>
             </div>
-
         {% endfor %}
-
-    </div>
-
-
-    <div class="h-24"></div>
-
+    </section>
 </div>
 
-
 {% include "ventas/pos/_nav_pos.html" %}
-
 {% endblock %}

@@ -299,10 +299,17 @@ def sidebar_menu(request):
 
         })
 
+    puede_cambiar_empresa = (len(empresas) + (1 if sin_empresa else 0)) > 1
+    modo_sin_empresa = (
+        (EMPRESA_ACTIVA in request.session and request.session[EMPRESA_ACTIVA] is None)
+        or (not empresas and sin_empresa)
+    )
+
     return {
         "sidebar_menu": menu,
         "empresa_activa": empresa,
         "empresas_disponibles": empresas,
         "puede_operar_sin_empresa": sin_empresa,
-        "modo_sin_empresa": EMPRESA_ACTIVA in request.session and request.session[EMPRESA_ACTIVA] is None,
+        "puede_cambiar_empresa": puede_cambiar_empresa,
+        "modo_sin_empresa": modo_sin_empresa,
     }

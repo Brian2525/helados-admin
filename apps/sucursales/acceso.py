@@ -29,11 +29,18 @@ def empresas_administrables(usuario):
 
 def empresa_activa(request):
     if not hasattr(request, "_empresa_activa"):
-        empresa_id = request.session.get(EMPRESA_ACTIVA)
-        request._empresa_activa = (
-            empresas_del_usuario(request.user).filter(pk=empresa_id).first()
-            if empresa_id else None
-        )
+        if not getattr(request.user, "is_authenticated", False):
+            request._empresa_activa = None
+        elif EMPRESA_ACTIVA in request.session:
+            empresa_id = request.session.get(EMPRESA_ACTIVA)
+            request._empresa_activa = (
+                empresas_del_usuario(request.user).filter(pk=empresa_id).first()
+                if empresa_id else None
+            )
+        else:
+            empresas = list(empresas_del_usuario(request.user).order_by("pk")[:2])
+            tiene_sin_empresa = sucursales_del_usuario(request.user).filter(empresa__isnull=True).exists()
+            request._empresa_activa = empresas[0] if len(empresas) == 1 and not tiene_sin_empresa else None
     return request._empresa_activa
 
 
