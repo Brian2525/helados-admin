@@ -14,6 +14,7 @@ from .acceso import (
     empresas_administrables,
     empresas_del_usuario,
     sucursales_del_usuario,
+    sucursales_operativas,
 )
 from .models import Empresa, Sucursal
 from .forms import SucursalForm
@@ -158,7 +159,7 @@ class SeleccionarSucursalView(LoginRequiredMixin,SucursalPermissionMixin,View):
     def get(self, request):
 
         sucursales = (
-            self.get_sucursales_usuario()
+            sucursales_operativas(self.get_sucursales_usuario())
             .filter(activa=True)
             .select_related("empresa")
             .order_by("empresa__nombre", "nombre")
@@ -180,7 +181,7 @@ class SeleccionarSucursalView(LoginRequiredMixin,SucursalPermissionMixin,View):
         )
 
         sucursal = (
-            self.get_sucursales_usuario()
+            sucursales_operativas(self.get_sucursales_usuario())
             .filter(
                 id=sucursal_id,
                 activa=True,

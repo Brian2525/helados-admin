@@ -55,3 +55,11 @@ def sucursales_en_contexto(request):
             return sucursales.none()
         sucursales = sucursales.filter(empresa=empresa)
     return sucursales
+
+
+def sucursales_operativas(queryset):
+    return queryset.filter(tipo=Sucursal.Tipo.OPERATIVA)
+
+
+def sucursales_operativas_en_contexto(request):
+    return sucursales_operativas(sucursales_en_contexto(request))

@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.compras.models import ConfiguracionCompraInsumo, Proveedor
+from apps.gastos.models import CategoriaGasto, Gasto
 from apps.inventario.models import (
     GrupoModificador,
     Modificador,
@@ -17,9 +18,17 @@ from apps.inventario.models import (
     Producto,
     VarianteProducto,
 )
+from apps.servicios.models import ServicioRecurrente
 from apps.sucursales.models import Empresa, Sucursal
 from apps.usuarios.models import PerfilUsuario
-from apps.ventas.models import CorteCaja, Venta, VentaDetalle, VentaDetalleModificador
+from apps.ventas.models import (
+    CorteCaja,
+    ResumenSemanal,
+    Venta,
+    VentaDetalle,
+    VentaDetalleModificador,
+    VentaDiaria,
+)
 from apps.ventas.services import calcular_totales_pos, reporte_ventas_periodo
 
 
@@ -686,3 +695,178 @@ class VentasHoyTests(TestCase):
         datos_json = json.loads(bloque)
         self.assertEqual(datos_json["labels"], ["Centro"])
         self.assertEqual(datos_json["values"], [55.0])
+
+    def test_sucursal_administrativa_excluida_en_ventas_hoy(self):
+        admin_suc = Sucursal.objects.create(
+            nombre="Oficina Central",
+            empresa=self.empresa,
+            tipo=Sucursal.Tipo.ADMINISTRATIVA,
+        )
+        self.venta(self.centro, "120.00")
+        self.venta(admin_suc, "900.00")
+
+        self.client.force_login(self.admin)
+        respuesta = self.client.get(self.url)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.context["resumen"]["total"], Decimal("120.00"))
+        self.assertEqual(
+            [x["sucursal"] for x in respuesta.context["sucursales_hoy"]],
+            [self.centro, self.norte],
+        )
+        self.assertEqual(respuesta.context["grafica_sucursales"]["labels"], ["Centro", "Norte"])
+        self.assertNotContains(respuesta, "Oficina Central")
+        self.assertEqual(self.client.get(self.url, {"sucursal": admin_suc.pk}).status_code, 400)
+
+        tx = self.client.get(self.url, {"seccion": "transacciones"})
+        self.assertEqual([v.sucursal_id for v in tx.context["transacciones"]], [self.centro.pk])
+
+
+class DashboardSucursalAdministrativaTests(TestCase):
+    def setUp(self):
+        self.dueno = User.objects.create_user(username="dueno_dash_adm")
+        PerfilUsuario.objects.create(usuario=self.dueno, administracion=True)
+        self.empresa = Empresa.objects.create(nombre="Empresa Dash", propietario=self.dueno)
+        self.operativa = Sucursal.objects.create(
+            nombre="Sucursal Centro",
+            empresa=self.empresa,
+            tipo=Sucursal.Tipo.OPERATIVA,
+        )
+        self.administrativa = Sucursal.objects.create(
+            nombre="Administración",
+            empresa=self.empresa,
+            tipo=Sucursal.Tipo.ADMINISTRATIVA,
+        )
+        self.categoria = CategoriaGasto.objects.create(nombre="Servicios", empresa=self.empresa)
+        self.url = reverse("dashboard:home")
+
+    def test_dashboard_conserva_ventas_y_gastos_operativos_y_alertas_servicios_de_todas(self):
+        hoy = timezone.localdate()
+        inicio_semana = hoy - timedelta(days=hoy.weekday())
+        fin_semana = inicio_semana + timedelta(days=6)
+
+        # Ventas hoy
+        Venta.objects.create(
+            sucursal=self.operativa, usuario=self.dueno, fecha_hora=timezone.now(),
+            metodo_pago="efectivo", estado="confirmada",
+            subtotal=Decimal("200.00"), descuento=Decimal("0.00"),
+            total=Decimal("200.00"), efectivo=Decimal("200.00"), tarjeta=Decimal("0.00"),
+        )
+        Venta.objects.create(
+            sucursal=self.administrativa, usuario=self.dueno, fecha_hora=timezone.now(),
+            metodo_pago="efectivo", estado="confirmada",
+            subtotal=Decimal("500.00"), descuento=Decimal("0.00"),
+            total=Decimal("500.00"), efectivo=Decimal("500.00"), tarjeta=Decimal("0.00"),
+        )
+        # Ventas semana y mes
+        ResumenSemanal.objects.create(
+            sucursal=self.operativa, fecha_inicio=inicio_semana, fecha_fin=fin_semana,
+            efectivo=Decimal("300.00"), tarjeta=Decimal("100.00"),
+        )
+        ResumenSemanal.objects.create(
+            sucursal=self.administrativa, fecha_inicio=inicio_semana, fecha_fin=fin_semana,
+            efectivo=Decimal("700.00"), tarjeta=Decimal("0.00"),
+        )
+        VentaDiaria.objects.create(
+            sucursal=self.operativa, usuario=self.dueno, fecha=hoy,
+            efectivo=Decimal("1000.00"), tarjeta=Decimal("250.00"),
+        )
+        VentaDiaria.objects.create(
+            sucursal=self.administrativa, usuario=self.dueno, fecha=hoy,
+            efectivo=Decimal("900.00"), tarjeta=Decimal("0.00"),
+        )
+        # Gastos mes
+        Gasto.objects.create(
+            sucursal=self.operativa, fecha=hoy, categoria=self.categoria,
+            monto=Decimal("400.00"), usuario=self.dueno,
+        )
+        Gasto.objects.create(
+            sucursal=self.administrativa, fecha=hoy, categoria=self.categoria,
+            monto=Decimal("800.00"), usuario=self.dueno,
+        )
+        # Cortes automáticos
+        CorteCaja.objects.create(
+            sucursal=self.operativa, fecha=hoy, responsable=self.dueno,
+            tipo=CorteCaja.Tipo.AUTOMATICO, verificado=False, efectivo=Decimal("200.00"),
+        )
+        CorteCaja.objects.create(
+            sucursal=self.administrativa, fecha=hoy, responsable=self.dueno,
+            tipo=CorteCaja.Tipo.AUTOMATICO, verificado=False, efectivo=Decimal("500.00"),
+        )
+        # Servicios recurrentes vencidos o por vencer (día de pago = hoy.day para que aparezca en por vencer)
+        serv_op = ServicioRecurrente.objects.create(
+            sucursal=self.operativa, categoria=self.categoria,
+            nombre="Luz Centro", monto_estimado=Decimal("100.00"), dia_pago=hoy.day,
+        )
+        serv_adm = ServicioRecurrente.objects.create(
+            sucursal=self.administrativa, categoria=self.categoria,
+            nombre="Internet Oficina", monto_estimado=Decimal("150.00"), dia_pago=hoy.day,
+        )
+
+        self.client.force_login(self.dueno)
+        respuesta = self.client.get(self.url)
+        self.assertEqual(respuesta.status_code, 200)
+
+        # Solo operativas en selector financiero, ventas, gastos, utilidad y cortes
+        self.assertEqual(list(respuesta.context["sucursales"]), [self.operativa])
+        self.assertEqual(respuesta.context["total_ventas_hoy"], Decimal("200.00"))
+        self.assertEqual(respuesta.context["total_ventas_semana"], Decimal("400.00"))
+        self.assertEqual(respuesta.context["total_ventas"], Decimal("1250.00"))
+        self.assertEqual(respuesta.context["total_gastos"], Decimal("400.00"))
+        self.assertEqual(respuesta.context["utilidad"], Decimal("850.00"))
+        self.assertEqual(
+            [c.sucursal_id for c in respuesta.context["cortes_automaticos_pendientes"]],
+            [self.operativa.pk],
+        )
+
+        # Servicios: por default aparecen todas (operativa + administrativa)
+        servicios_default = [item["servicio"].pk for item in respuesta.context["servicios_por_vencer"]]
+        self.assertCountEqual(servicios_default, [serv_op.pk, serv_adm.pk])
+        self.assertCountEqual(
+            list(respuesta.context["sucursales_servicios"]),
+            [self.operativa, self.administrativa],
+        )
+
+        # Filtrar alertas de servicios por la sucursal administrativa
+        filtrada_adm = self.client.get(self.url, {"sucursal_servicio": self.administrativa.pk})
+        self.assertEqual(filtrada_adm.status_code, 200)
+        self.assertEqual(
+            [item["servicio"].pk for item in filtrada_adm.context["servicios_por_vencer"]],
+            [serv_adm.pk],
+        )
+        # Las finanzas siguen siendo únicamente de sucursales operativas
+        self.assertEqual(filtrada_adm.context["total_gastos"], Decimal("400.00"))
+        self.assertEqual(filtrada_adm.context["total_ventas"], Decimal("1250.00"))
+
+        # Intentar pasar sucursal administrativa en el filtro financiero la ignora
+        intento_fin = self.client.get(self.url, {"sucursal": self.administrativa.pk})
+        self.assertIsNone(intento_fin.context["sucursal_seleccionada"])
+        self.assertEqual(intento_fin.context["total_gastos"], Decimal("400.00"))
+
+    def test_recomendacion_compra_ignora_sucursal_administrativa(self):
+        variante = VarianteProducto.objects.create(
+            producto=Producto.objects.create(nombre="Leche", tipo="insumo", controlar_inventario=True),
+            nombre="Entera", unidad_medida="l",
+        )
+        proveedor = Proveedor.objects.create(propietario=self.dueno, nombre="Prov", telefono="5550000")
+        ConfiguracionCompraInsumo.objects.create(
+            empresa=self.empresa, variante=variante, proveedor=proveedor,
+            plazo_entrega_dias=2, presentacion_compra=12,
+        )
+        self.client.force_login(self.dueno)
+        datos = {
+            "variante": variante, "empresa": self.empresa,
+            "sucursales": [
+                {"sucursal": self.operativa, "dias_cobertura": Decimal("2"),
+                 "promedio_diario": Decimal("5"), "pedir_hoy": True, "motivo_revision": None},
+            ],
+            "proveedor": proveedor, "pedir_hoy": True,
+            "cantidad_sugerida": Decimal("12"), "cantidad_presentaciones": 1,
+            "nombre_presentacion": "caja", "presentacion_compra": Decimal("12"),
+            "motivo_revision": None,
+        }
+        with patch("apps.compras.queries_recomendacion.sugerencia_compra_centralizada", return_value=datos) as calc:
+            respuesta = self.client.get(self.url)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual([s.pk for s in calc.call_args.args[0]], [self.operativa.pk])
+        self.assertEqual(respuesta.context["resumen_compra"]["pedir"], 1)
+        self.assertEqual(respuesta.context["resumen_compra"]["pendientes"], 0)

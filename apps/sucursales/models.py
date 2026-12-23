@@ -22,6 +22,9 @@ class Empresa(models.Model):
 
 
 class Sucursal(models.Model):
+    class Tipo(models.TextChoices):
+        OPERATIVA = "operativa", "Operativa"
+        ADMINISTRATIVA = "administrativa", "Administrativa"
 
     empresa = models.ForeignKey(
         Empresa,
@@ -77,6 +80,12 @@ class Sucursal(models.Model):
 
     activa = models.BooleanField(
         default=True
+    )
+
+    tipo = models.CharField(
+        max_length=20,
+        choices=Tipo.choices,
+        default=Tipo.OPERATIVA,
     )
 
     notas = models.TextField(

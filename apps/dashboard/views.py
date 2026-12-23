@@ -13,6 +13,7 @@ from apps.ventas.services import (
     productos_vendidos_periodo,
     toppings_vendidos_periodo,
 )
+from apps.sucursales.acceso import sucursales_operativas
 from apps.sucursales.models import Sucursal
 from apps.servicios.models import ServicioRecurrente, PagoServicio
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -164,7 +165,9 @@ class VentasHoyView(ModulePermissionMixin, SucursalPermissionMixin, LoginRequire
         if seccion not in self.SECCIONES:
             seccion = "resumen"
 
-        sucursales = list(self.get_sucursales_usuario().order_by("nombre", "pk"))
+        sucursales = list(
+            sucursales_operativas(self.get_sucursales_usuario()).order_by("nombre", "pk")
+        )
         sucursal_ids = [s.pk for s in sucursales]
         seleccion = request.GET.get("sucursal", "")
         if seleccion and not any(str(s.pk) == seleccion for s in sucursales):
@@ -301,12 +304,28 @@ class DashboardView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequired
 
 
 
+        sucursales_todas = self.get_sucursales_usuario()
+        sucursales = sucursales_operativas(sucursales_todas)
+
+        sucursal_servicio_id = self.request.GET.get("sucursal_servicio")
+        sucursal_servicio = (
+            sucursales_todas.filter(id=sucursal_servicio_id).first()
+            if sucursal_servicio_id and str(sucursal_servicio_id).isdigit()
+            else None
+        )
+
         servicios_por_vencer = []
         servicios_vencidos = []
 
-        servicios = self.filtrar_por_sucursal_usuario(
-            ServicioRecurrente.objects.filter(activo=True)
+        servicios = (
+            ServicioRecurrente.objects.filter(
+                activo=True,
+                sucursal__in=sucursales_todas,
+            )
+            .select_related("sucursal")
         )
+        if sucursal_servicio:
+            servicios = servicios.filter(sucursal=sucursal_servicio)
 
         for servicio in servicios:
 
@@ -347,39 +366,26 @@ class DashboardView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequired
         )
 
         sucursal_id = self.request.GET.get("sucursal")
-
-        sucursales = self.get_sucursales_usuario()
+        sucursal_filtro = (
+            sucursales.filter(id=sucursal_id).first()
+            if sucursal_id and str(sucursal_id).isdigit()
+            else None
+        )
 
         ventas_hoy = Venta.objects.filter(
             fecha_hora__date=hoy,
             estado=Venta.EstadoVenta.CONFIRMADA,
+            sucursal__in=sucursales,
         )
-
-        # ==========================================
-        # PERMISOS DE SUCURSAL
-        # ==========================================
-
-        ventas_hoy = self.filtrar_por_sucursal_usuario(ventas_hoy)
 
         # ==========================================
         # FILTRO POR SUCURSAL
         # ==========================================
 
-        if sucursal_id:
-
-            sucursal = (
-                sucursales
-                .filter(
-                    id=sucursal_id
-                )
-                .first()
+        if sucursal_filtro:
+            ventas_hoy = ventas_hoy.filter(
+                sucursal=sucursal_filtro
             )
-
-            if sucursal:
-
-                ventas_hoy = ventas_hoy.filter(
-                    sucursal=sucursal
-                )
 
 
         # ==========================================
@@ -456,18 +462,14 @@ class DashboardView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequired
 
         ventas_semana = ResumenSemanal.objects.filter(
             fecha_inicio=inicio_semana,
-            fecha_fin=fin_semana
+            fecha_fin=fin_semana,
+            sucursal__in=sucursales,
         )
 
-        ventas_semana = self.filtrar_por_sucursal_usuario(ventas_semana)
-
-        if sucursal_id:
-            sucursal = sucursales.filter(id=sucursal_id).first()
-
-            if sucursal:
-                ventas_semana = ventas_semana.filter(
-                    sucursal=sucursal
-                )
+        if sucursal_filtro:
+            ventas_semana = ventas_semana.filter(
+                sucursal=sucursal_filtro
+            )
 
         totales_semana = ventas_semana.aggregate(
             efectivo=Sum("efectivo"),
@@ -514,24 +516,18 @@ class DashboardView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequired
         )
         #Mensual 
         ventas = VentaDiaria.objects.filter(
-            fecha__range=[inicio_mes, fin_mes]
+            fecha__range=[inicio_mes, fin_mes],
+            sucursal__in=sucursales,
         )
-
-        ventas = self.filtrar_por_sucursal_usuario(ventas)
 
         gastos = Gasto.objects.filter(
-            fecha__range=[inicio_mes, fin_mes]
+            fecha__range=[inicio_mes, fin_mes],
+            sucursal__in=sucursales,
         )
 
-        gastos = self.filtrar_por_sucursal_usuario(gastos)
-        
-
-        if sucursal_id:
-            sucursal = sucursales.filter(id=sucursal_id).first()
-
-            if sucursal:
-                ventas = ventas.filter(sucursal=sucursal)
-                gastos = gastos.filter(sucursal=sucursal)
+        if sucursal_filtro:
+            ventas = ventas.filter(sucursal=sucursal_filtro)
+            gastos = gastos.filter(sucursal=sucursal_filtro)
 
         totales_ventas = ventas.aggregate(
             efectivo=Sum("efectivo"),
@@ -605,10 +601,16 @@ class DashboardView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequired
         context["anio_seleccionado"] = anio
 
         context["sucursales"] = sucursales
+        context["sucursales_servicios"] = sucursales_todas
 
         context["sucursal_seleccionada"] = (
-            int(sucursal_id)
-            if sucursal_id
+            sucursal_filtro.id
+            if sucursal_filtro
+            else None
+        )
+        context["sucursal_servicio_seleccionada"] = (
+            sucursal_servicio.id
+            if sucursal_servicio
             else None
         )
 
@@ -617,12 +619,21 @@ class DashboardView(ModulePermissionMixin,SucursalPermissionMixin, LoginRequired
             self.request.user.is_superuser or bool(perfil and perfil.administracion)
         )
         if context["mostrar_resumen_compra"]:
-            tablas_compra = tablas_recomendacion_compra(sucursales, sucursal_id)
+            tablas_compra = tablas_recomendacion_compra(
+                sucursales,
+                sucursal_filtro.id if sucursal_filtro else None,
+            )
             context["resumen_compra"] = resumen_recomendaciones(tablas_compra)
             context["hay_insumos_configurados"] = bool(tablas_compra)
 
-        context["cortes_automaticos_pendientes"] = self.filtrar_por_sucursal_usuario(
-            CorteCaja.objects.filter(tipo=CorteCaja.Tipo.AUTOMATICO, verificado=False)
-        ).select_related("sucursal").order_by("-fecha")[:20]
+        context["cortes_automaticos_pendientes"] = (
+            CorteCaja.objects.filter(
+                tipo=CorteCaja.Tipo.AUTOMATICO,
+                verificado=False,
+                sucursal__in=sucursales,
+            )
+            .select_related("sucursal")
+            .order_by("-fecha")[:20]
+        )
 
         return context

@@ -6,7 +6,9 @@ from apps.sucursales.models import Sucursal
 
 
 def tablas_recomendacion_compra(sucursales, sucursal_seleccionada=None):
-    permitidas = list(sucursales.filter(activa=True).select_related("empresa"))
+    permitidas = list(
+        sucursales.filter(activa=True, tipo=Sucursal.Tipo.OPERATIVA).select_related("empresa")
+    )
     permitidas_ids = {s.pk for s in permitidas}
     if sucursal_seleccionada:
         seleccion = next((s for s in permitidas if str(s.pk) == str(sucursal_seleccionada)), None)
@@ -24,7 +26,13 @@ def tablas_recomendacion_compra(sucursales, sucursal_seleccionada=None):
         empresa_id = configuracion.empresa_id
         variante = configuracion.variante
         if tabla_actual is None or tabla_actual["empresa"].pk != empresa_id:
-            todas = list(Sucursal.objects.filter(empresa_id=empresa_id, activa=True).order_by("nombre"))
+            todas = list(
+                Sucursal.objects.filter(
+                    empresa_id=empresa_id,
+                    activa=True,
+                    tipo=Sucursal.Tipo.OPERATIVA,
+                ).order_by("nombre")
+            )
             tabla_actual = {
                 "empresa": configuracion.empresa,
                 "sucursales": [s for s in todas if s.pk in permitidas_ids],
