@@ -3,9 +3,11 @@
     const dbName = "helados-pos-catalogos";
     function abrirDb() {
         return new Promise((resolve, reject) => {
-            const request = indexedDB.open(dbName, 2);
+            const request = indexedDB.open(dbName, 3);
             request.onupgradeneeded = () => {
-                if (!request.result.objectStoreNames.contains("catalogos")) {
+                if (request.result.objectStoreNames.contains("catalogos")) {
+                    request.transaction.objectStore("catalogos").clear();
+                } else {
                     request.result.createObjectStore("catalogos", {keyPath: "key"});
                 }
                 if (!request.result.objectStoreNames.contains("ventas")) {
@@ -21,7 +23,7 @@
         return new Promise((resolve, reject) => {
             const tx = db.transaction("catalogos", "readonly");
             const request = tx.objectStore("catalogos").get(key);
-            request.onsuccess = () => resolve(request.result || null);
+            request.onsuccess = () => resolve(request.result?.version === 3 ? request.result : null);
             request.onerror = () => reject(request.error);
             tx.oncomplete = () => db.close();
         });
@@ -31,7 +33,7 @@
         return new Promise((resolve, reject) => {
             const tx = db.transaction("catalogos", "readwrite");
             const store = tx.objectStore("catalogos");
-            store.put(snapshot);
+            store.put({...snapshot, version: 3});
             const usuario = snapshot.key.split(":")[0];
             store.openCursor().onsuccess = event => {
                 const cursor = event.target.result;

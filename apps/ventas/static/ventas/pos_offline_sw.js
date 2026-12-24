@@ -1,13 +1,29 @@
-const VERSION = "pos-offline-4";
+const VERSION = "pos-offline-5";
 const SHELL = `${VERSION}-shell`;
 const ASSETS = `${VERSION}-assets-`;
 
 self.addEventListener("install", event => event.waitUntil(self.skipWaiting()));
-self.addEventListener("activate", event => event.waitUntil(self.clients.claim()));
+self.addEventListener("activate", event => event.waitUntil((async () => {
+    for (const name of await caches.keys()) {
+        if (name.startsWith("pos-offline-") && !name.startsWith(VERSION)) {
+            await caches.delete(name);
+        }
+    }
+    await self.clients.claim();
+})()));
 
 self.addEventListener("message", event => {
     const data = event.data || {};
-    if (data.type !== "prepare" || !data.key || !data.url) return;
+    if (data.type === "logout") {
+        event.waitUntil((async () => {
+            for (const name of await caches.keys()) {
+                if (name.startsWith("pos-offline-")) await caches.delete(name);
+            }
+            event.ports[0]?.postMessage({ok: true});
+        })());
+        return;
+    }
+    if (data.type !== "prepare" || !/^\d+:\d+:\d+$/.test(data.key || "") || !data.url) return;
     event.waitUntil((async () => {
         try {
             const url = new URL(data.url, self.location.origin);
@@ -15,14 +31,20 @@ self.addEventListener("message", event => {
                 url.searchParams.get("offline") !== data.key) return;
             const response = await fetch(url.href, {credentials: "same-origin", cache: "no-store"});
             if (!response.ok || !response.headers.get("content-type")?.includes("text/html")) return;
+            const html = await response.clone().text();
+            const usuario = html.match(/<script id="pos-usuario" type="application\/json">(\d+)<\/script>/);
+            const empresa = html.match(/<script id="pos-empresa" type="application\/json">(\d+)<\/script>/);
+            const sucursal = html.match(/name="sucursal_id"[^>]*value="(\d+)"/);
+            if (!usuario || !empresa || !sucursal ||
+                [usuario[1], empresa[1], sucursal[1]].join(":") !== data.key) return;
             const shell = await caches.open(SHELL);
-            const usuario = data.key.split(":")[0];
+            const usuarioId = data.key.split(":")[0];
             for (const anterior of await shell.keys()) {
                 const clave = new URL(anterior.url).searchParams.get("offline");
-                if (clave && clave.split(":")[0] !== usuario) await shell.delete(anterior);
+                if (clave && clave.split(":")[0] !== usuarioId) await shell.delete(anterior);
             }
             for (const nombre of await caches.keys()) {
-                if (nombre.startsWith(ASSETS) && nombre.slice(ASSETS.length).split(":")[0] !== usuario) {
+                if (nombre.startsWith(ASSETS) && nombre.slice(ASSETS.length).split(":")[0] !== usuarioId) {
                     await caches.delete(nombre);
                 }
             }
@@ -56,11 +78,8 @@ self.addEventListener("fetch", event => {
             try { return await fetch(request); }
             catch (_) {
                 const shell = await caches.open(SHELL);
-                let cached = await shell.match(request);
-                if (!cached && !url.searchParams.has("offline")) {
-                    const entradas = await shell.keys();
-                    if (entradas.length) cached = await shell.match(entradas[entradas.length - 1]);
-                }
+                const key = url.searchParams.get("offline");
+                const cached = key && /^\d+:\d+:\d+$/.test(key) ? await shell.match(request) : null;
                 return cached || new Response("No hay un catálogo local para esta sesión.", {
                     status: 503, headers: {"Content-Type": "text/plain; charset=utf-8"}
                 });

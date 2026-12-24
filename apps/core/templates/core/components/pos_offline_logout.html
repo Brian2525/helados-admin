@@ -1,0 +1,51 @@
+<script>
+document.querySelectorAll('form[action="{% url 'logout' %}"]').forEach(form => {
+    form.addEventListener("submit", async event => {
+        if (form.dataset.offlineLogoutReady) return;
+        event.preventDefault();
+        if (!navigator.onLine) {
+            alert("Conéctate para cerrar sesión. Las ventas pendientes siguen guardadas.");
+            return;
+        }
+        try {
+            const db = await new Promise((resolve, reject) => {
+                const req = indexedDB.open("helados-pos-catalogos", 3);
+                req.onupgradeneeded = () => {
+                    if (req.result.objectStoreNames.contains("catalogos")) {
+                        req.transaction.objectStore("catalogos").clear();
+                    } else req.result.createObjectStore("catalogos", {keyPath: "key"});
+                    if (!req.result.objectStoreNames.contains("ventas")) {
+                        req.result.createObjectStore("ventas", {keyPath: "uuid"});
+                    }
+                };
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            const ventas = await new Promise((resolve, reject) => {
+                const req = db.transaction("ventas", "readonly").objectStore("ventas").getAll();
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = () => reject(req.error);
+            });
+            const pendientes = ventas.filter(v => String(v.usuario_id) === "{{ request.user.pk }}");
+            if (pendientes.length && !confirm(`Hay ${pendientes.length} venta(s) pendiente(s). Vuelve al POS para sincronizarlas antes de salir. ¿Cerrar sesión y conservarlas en este dispositivo?`)) {
+                db.close();
+                return;
+            }
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction("catalogos", "readwrite");
+                tx.objectStore("catalogos").clear();
+                tx.oncomplete = resolve;
+                tx.onerror = () => reject(tx.error);
+            });
+            db.close();
+            for (const name of await caches.keys()) {
+                if (name.startsWith("pos-offline-")) await caches.delete(name);
+            }
+            form.dataset.offlineLogoutReady = "1";
+            form.requestSubmit();
+        } catch (_) {
+            alert("No se pudo proteger la caché local. Reintenta el cierre de sesión con internet.");
+        }
+    });
+});
+</script>

@@ -232,7 +232,7 @@
 {{ promociones_pos|json_script:"promociones-pos" }}
 {{ pos_usuario_id|json_script:"pos-usuario" }}
 {{ pos_empresa_id|json_script:"pos-empresa" }}
-<script src="{% static 'ventas/pos_offline.js' %}?v=4"></script>
+<script src="{% static 'ventas/pos_offline.js' %}?v=5"></script>
 <script>
 let productosPOS = JSON.parse(document.getElementById("catalogo-pos").textContent);
 </script>

@@ -2,7 +2,7 @@
 {{ request.user.pk|json_script:"cierre-usuario-pos" }}
 {{ request.sucursal_activa.pk|json_script:"cierre-sucursal-pos" }}
 {{ request.sucursal_activa.empresa_id|json_script:"cierre-empresa-pos" }}
-<script src="{% static 'ventas/pos_offline.js' %}?v=4"></script>
+<script src="{% static 'ventas/pos_offline.js' %}?v=5"></script>
 <script>
 (async function () {
     const aviso = document.createElement("p");
