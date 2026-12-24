@@ -471,6 +471,10 @@ class MovimientoInventarioPOSForm(forms.ModelForm):
             .order_by("producto__nombre", "nombre")
         )
         if sucursal is not None:
+            if sucursal.empresa_id is not None:
+                variantes = variantes.filter(producto__empresa_id=sucursal.empresa_id)
+            else:
+                variantes = variantes.filter(producto__empresa__isnull=True)
             variantes = variantes.exclude(sucursales_deshabilitadas__sucursal=sucursal)
 
         self.fields["variante"].queryset = variantes

@@ -44,7 +44,7 @@ class PermisosOperacionesInventarioTests(TestCase):
         cls.inventarista.perfil.save(update_fields=["inventario"])
         cls.supervisor.perfil.supervisor = True
         cls.supervisor.perfil.save(update_fields=["supervisor"])
-        producto = Producto.objects.create(nombre="Insumo autorizado", tipo=Producto.TipoProducto.INSUMO, controlar_inventario=True)
+        producto = Producto.objects.create(nombre="Insumo autorizado", empresa=cls.empresa, tipo=Producto.TipoProducto.INSUMO, controlar_inventario=True)
         cls.variante = VarianteProducto.objects.create(producto=producto, nombre="Presentacion")
         permiso = Permission.objects.get(content_type__app_label="inventario", codename="realizar_recuento_inventario")
         cls.vendedor.user_permissions.add(permiso)

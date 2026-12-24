@@ -31,7 +31,7 @@ class RecomendacionesDashboardTests(TestCase):
         self.centro = Sucursal.objects.create(nombre="Centro", empresa=self.empresa)
         self.norte = Sucursal.objects.create(nombre="Norte", empresa=self.empresa)
         self.variante = VarianteProducto.objects.create(
-            producto=Producto.objects.create(nombre="Base de helado", tipo="insumo", controlar_inventario=True),
+            producto=Producto.objects.create(nombre="Base de helado", empresa=self.empresa, tipo="insumo", controlar_inventario=True),
             nombre="Vainilla", unidad_medida="l",
         )
         self.proveedor = Proveedor.objects.create(propietario=self.dueno, nombre="Proveedor", telefono="5551234")
@@ -66,7 +66,7 @@ class RecomendacionesDashboardTests(TestCase):
 
     def test_matriz_muestra_sucursales_una_vez_para_varios_insumos(self):
         otra = VarianteProducto.objects.create(
-            producto=Producto.objects.create(nombre="Otra base", tipo="insumo", controlar_inventario=True),
+            producto=Producto.objects.create(nombre="Otra base", empresa=self.empresa, tipo="insumo", controlar_inventario=True),
             nombre="Chocolate", unidad_medida="l",
         )
         ConfiguracionCompraInsumo.objects.create(
@@ -171,7 +171,11 @@ class RecomendacionesDashboardTests(TestCase):
         ConfiguracionCompraInsumo.objects.create(empresa=self.empresa, variante=chocolate, proveedor=segundo, plazo_entrega_dias=2, presentacion_compra=18)
         otra_empresa = Empresa.objects.create(nombre="Otra", propietario=self.dueno)
         otra_sucursal = Sucursal.objects.create(nombre="Otra sucursal", empresa=otra_empresa)
-        ConfiguracionCompraInsumo.objects.create(empresa=otra_empresa, variante=self.variante, proveedor=segundo, plazo_entrega_dias=2, presentacion_compra=18)
+        variante_otra = VarianteProducto.objects.create(
+            producto=Producto.objects.create(nombre="Base B", empresa=otra_empresa, tipo="insumo", controlar_inventario=True),
+            nombre="Fresa", unidad_medida="l",
+        )
+        ConfiguracionCompraInsumo.objects.create(empresa=otra_empresa, variante=variante_otra, proveedor=segundo, plazo_entrega_dias=2, presentacion_compra=18)
         self.client.force_login(self.dueno)
         sesion = self.client.session
         sesion["empresa_activa_id"] = self.empresa.pk

@@ -43,6 +43,7 @@ def _crear_escenario_pos():
 
     producto = Producto.objects.create(
         nombre="Cono",
+        empresa=empresa,
         tipo="ambos",
         controlar_inventario=True,
     )
@@ -54,6 +55,7 @@ def _crear_escenario_pos():
 
     topping_prod = Producto.objects.create(
         nombre="Toppings",
+        empresa=empresa,
         tipo="ambos",
         controlar_inventario=True,
     )

@@ -2,6 +2,7 @@
 
 
 from decimal import Decimal
+from apps.sucursales.models import Sucursal
 from .models import Promocion   
 from django.utils import timezone
 from django.core.exceptions import ValidationError
@@ -422,6 +423,14 @@ def get_variantes_elegibles(
             else sucursal
         )
 
+        empresa_id = getattr(sucursal, "empresa_id", None)
+        if not hasattr(sucursal, "empresa_id"):
+            empresa_id = Sucursal.objects.filter(pk=sucursal_id).values_list(
+                "empresa_id", flat=True
+            ).first()
+        if detalle.producto.empresa_id != empresa_id:
+            return []
+
         sucursales_ids = {
             s.pk
             for s in detalle.sucursales.all()
@@ -440,17 +449,17 @@ def get_variantes_elegibles(
     # ==========================================
 
     if detalle.cualquier_variante:
-
-        return (
+        variantes = (
             detalle.producto
             .variantes_producto
             .filter(activo=True)
         )
+    else:
+        variantes = detalle.variantes_elegibles.filter(activo=True)
 
-    return (
-        detalle.variantes_elegibles
-        .filter(activo=True)
-    )
+    if sucursal is not None:
+        variantes = variantes.filter(producto__empresa_id=empresa_id)
+    return variantes
 
 
 

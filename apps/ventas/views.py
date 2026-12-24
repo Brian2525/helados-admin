@@ -341,13 +341,24 @@ class VentaDetailView(SucursalPermissionMixin, LoginRequiredMixin, DetailView):
 
 
 
-class VentaCreateView(SucursalPermissionMixin, LoginRequiredMixin, View):
+class VentaCatalogoEmpresaMixin:
+    def preparar_formset(self, formset):
+        sucursales = self.get_sucursales_usuario()
+        empresas = list(sucursales.values_list("empresa_id", flat=True).distinct())
+        for detalle in formset.forms:
+            detalle.fields["variante"].queryset = VarianteProducto.objects.filter(
+                activo=True, producto__activo=True, producto__empresa_id__in=empresas
+            )
+
+
+class VentaCreateView(VentaCatalogoEmpresaMixin, SucursalPermissionMixin, LoginRequiredMixin, View):
     template_name = "ventas/venta_form.html"
 
     def get(self, request):
         form = VentaForm()
         form.fields["sucursal"].queryset = self.get_sucursales_usuario()
         formset = VentaDetalleFormSet()
+        self.preparar_formset(formset)
 
         return render(
             request,
@@ -364,14 +375,22 @@ class VentaCreateView(SucursalPermissionMixin, LoginRequiredMixin, View):
         form = VentaForm(request.POST)
         form.fields["sucursal"].queryset = self.get_sucursales_usuario()
         formset = VentaDetalleFormSet(request.POST)
+        self.preparar_formset(formset)
 
         if form.is_valid() and formset.is_valid():
             sucursal = form.cleaned_data["sucursal"]
+            variantes_ajenas = [
+                f.cleaned_data["variante"] for f in formset.forms
+                if f.cleaned_data and f.cleaned_data.get("variante")
+                and f.cleaned_data["variante"].producto.empresa_id != sucursal.empresa_id
+            ]
             deshabilitadas_ids = set(
                 VarianteSucursalDeshabilitada.objects.filter(
                     sucursal=sucursal
                 ).values_list("variante_id", flat=True)
             )
+            if variantes_ajenas:
+                form.add_error(None, "Todas las variantes deben pertenecer a la empresa de la sucursal.")
             variantes_no_disponibles = [
                 f"{detalle_form.cleaned_data['variante'].producto.nombre} - {detalle_form.cleaned_data['variante'].nombre}"
                 for detalle_form in formset.forms
@@ -380,7 +399,9 @@ class VentaCreateView(SucursalPermissionMixin, LoginRequiredMixin, View):
                 and detalle_form.cleaned_data.get("variante")
                 and detalle_form.cleaned_data["variante"].pk in deshabilitadas_ids
             ]
-            if variantes_no_disponibles:
+            if variantes_ajenas:
+                pass
+            elif variantes_no_disponibles:
                 form.add_error(
                     None,
                     "No se puede registrar la venta porque las siguientes variantes no están disponibles en la sucursal: "
@@ -421,7 +442,7 @@ class VentaCreateView(SucursalPermissionMixin, LoginRequiredMixin, View):
         )
 
 
-class VentaUpdateView(SucursalPermissionMixin, LoginRequiredMixin, View):
+class VentaUpdateView(VentaCatalogoEmpresaMixin, SucursalPermissionMixin, LoginRequiredMixin, View):
     template_name = "ventas/venta_form.html"
 
     def get_object(self):
@@ -442,6 +463,7 @@ class VentaUpdateView(SucursalPermissionMixin, LoginRequiredMixin, View):
         form = VentaForm(instance=venta)
         form.fields["sucursal"].queryset = self.get_sucursales_usuario()
         formset = VentaDetalleFormSet(instance=venta)
+        self.preparar_formset(formset)
 
         return render(
             request,
@@ -465,8 +487,17 @@ class VentaUpdateView(SucursalPermissionMixin, LoginRequiredMixin, View):
         form = VentaForm(request.POST, instance=venta)
         form.fields["sucursal"].queryset = self.get_sucursales_usuario()
         formset = VentaDetalleFormSet(request.POST, instance=venta)
+        self.preparar_formset(formset)
 
         if form.is_valid() and formset.is_valid():
+            sucursal = form.cleaned_data["sucursal"]
+            if any(
+                f.cleaned_data and f.cleaned_data.get("variante")
+                and f.cleaned_data["variante"].producto.empresa_id != sucursal.empresa_id
+                for f in formset.forms
+            ):
+                form.add_error(None, "Todas las variantes deben pertenecer a la empresa de la sucursal.")
+                return render(request, self.template_name, {"form": form, "formset": formset, "venta": venta, "titulo": "Editar venta"}, status=400)
             venta = form.save(commit=False)
             venta.save()
 
@@ -617,6 +648,12 @@ class POSCalculoMixin:
                 "La sucursal de esta venta no está disponible."
             )
 
+        filtro_empresa = (
+            {"producto__empresa_id": sucursal.empresa_id}
+            if sucursal.empresa_id is not None
+            else {"producto__empresa__isnull": True}
+        )
+
         deshabilitadas_ids = (
             set(
                 VarianteSucursalDeshabilitada.objects.filter(
@@ -641,6 +678,7 @@ class POSCalculoMixin:
                 activo=True,
                 producto__activo=True,
                 producto__tipo__in=["terminado", "ambos"],
+                **filtro_empresa,
             )
 
             if validar_disponibilidad_sucursal and variante.id in deshabilitadas_ids:
@@ -837,8 +875,7 @@ class POSNuevaVentaView(
     template_name = "ventas/pos/nueva_venta.html"
 
     def get_variantes(self):
-
-        return (
+        qs = (
             VarianteProducto.objects
             .filter(
                 activo=True,
@@ -852,6 +889,12 @@ class POSNuevaVentaView(
             .select_related("producto")
             .order_by("nombre")
         )
+        empresa_id = self.request.sucursal_activa.empresa_id
+        if empresa_id is not None:
+            qs = qs.filter(producto__empresa_id=empresa_id)
+        else:
+            qs = qs.filter(producto__empresa__isnull=True)
+        return qs
 
     def get_productos(self):
 
@@ -879,6 +922,17 @@ class POSNuevaVentaView(
                 "modificador__nombre",
             )
         )
+        empresa_id = self.request.sucursal_activa.empresa_id
+        if empresa_id is not None:
+            modificadores = modificadores.filter(
+                Q(modificador__insumo__isnull=True)
+                | Q(modificador__insumo__producto__empresa_id=empresa_id)
+            )
+        else:
+            modificadores = modificadores.filter(
+                Q(modificador__insumo__isnull=True)
+                | Q(modificador__insumo__producto__empresa__isnull=True)
+            )
 
         variantes_disponibles = self.get_variantes()
 
@@ -914,6 +968,10 @@ class POSNuevaVentaView(
             )
             .order_by("nombre")
         )
+        if empresa_id is not None:
+            productos = productos.filter(empresa_id=empresa_id)
+        else:
+            productos = productos.filter(empresa__isnull=True)
 
         return productos
 
@@ -1052,13 +1110,18 @@ class POSNuevaVentaView(
         existencias = existencias_actuales_por_variante(request.sucursal_activa)
         catalogo = self.construir_catalogo_pos(productos, existencias)
         promociones_pos = []
-        for promo in Promocion.objects.filter(activa=True).prefetch_related(
+        for promo in Promocion.objects.filter(
+            activa=True,
+            detalles__producto__empresa_id=request.sucursal_activa.empresa_id,
+        ).distinct().prefetch_related(
             "detalles__variantes_elegibles", "detalles__sucursales",
             "detalles__producto__variantes_producto",
         ).order_by("id"):
             detalles = []
             for detalle in promo.detalles.all():
                 if not detalle.producto:
+                    continue
+                if detalle.producto.empresa_id != request.sucursal_activa.empresa_id:
                     continue
                 sucursales = [s.pk for s in detalle.sucursales.all()]
                 if (promo.tipo == Promocion.Tipo.COMPRA_LLEVA and sucursales
@@ -2164,6 +2227,7 @@ class POSCalcularPromocionesView(
                 id__in=cantidades_recibidas.keys(),
                 activo=True,
                 producto__activo=True,
+                producto__empresa_id=request.sucursal_activa.empresa_id,
             )
             .exclude(
                 sucursales_deshabilitadas__sucursal=request.sucursal_activa
@@ -2548,6 +2612,7 @@ class CierreDiarioFlowView(
                 activo=True,
                 producto__activo=True,
                 producto__controlar_inventario=True,
+                producto__empresa_id=sucursal.empresa_id,
             )
             .exclude(
                 sucursales_deshabilitadas__sucursal=sucursal
@@ -2874,12 +2939,13 @@ class DisponibilidadVariantesSucursalView(LoginRequiredMixin, View):
             filtro |= Q(empresa__isnull=True, propietario=user) | Q(empresa__isnull=True, usuarios=user)
         return Sucursal.objects.filter(filtro).distinct().order_by("nombre")
 
-    def get_variantes_configurables(self):
+    def get_variantes_configurables(self, empresa_id):
         return (
             VarianteProducto.objects
             .filter(
                 activo=True,
                 producto__activo=True,
+                producto__empresa_id=empresa_id,
             )
             .filter(
                 Q(
@@ -2936,7 +3002,7 @@ class DisponibilidadVariantesSucursalView(LoginRequiredMixin, View):
         total_habilitadas = 0
 
         if sucursal_seleccionada:
-            for variante in self.get_variantes_configurables():
+            for variante in self.get_variantes_configurables(sucursal_seleccionada.empresa_id):
                 habilitada = variante.pk not in deshabilitadas_ids
                 total_variantes += 1
                 if habilitada:
@@ -2978,9 +3044,7 @@ class DisponibilidadVariantesSucursalView(LoginRequiredMixin, View):
             raise Http404
         sucursal = get_object_or_404(sucursales, pk=int(sucursal_param))
 
-        configurables_ids = set(
-            self.get_variantes_configurables().values_list("id", flat=True)
-        )
+        configurables_ids = set(self.get_variantes_configurables(sucursal.empresa_id).values_list("id", flat=True))
         if "variantes_mostradas" in request.POST:
             alcance_ids = (
                 self._parsear_ids(request.POST.getlist("variantes_mostradas"))

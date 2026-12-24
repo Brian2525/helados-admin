@@ -127,6 +127,10 @@ def existencia_teorica_diaria(sucursal, fecha):
         .select_related("producto")
         .order_by("producto__nombre", "nombre")
     )
+    if sucursal.empresa_id is None:
+        variantes = [v for v in variantes if v.producto.empresa_id is None]
+    else:
+        variantes = [v for v in variantes if v.producto.empresa_id == sucursal.empresa_id]
 
     corte = (
         InventarioInicialAutorizado.objects.filter(
@@ -452,6 +456,7 @@ def existencia_teorica_diaria(
             activo=True,
             producto__activo=True,
             producto__controlar_inventario=True,
+            producto__empresa_id=sucursal.empresa_id,
         )
         .exclude(
             sucursales_deshabilitadas__sucursal=sucursal
@@ -675,6 +680,8 @@ def realizar_recuento(
     variante = VarianteProducto.objects.get(
         pk=variante_id
     )
+    if variante.producto.empresa_id != sucursal.empresa_id:
+        raise ValidationError("La variante no pertenece a la empresa de la sucursal.")
 
     # 4. Calcular existencia en este instante
     ahora = timezone.now()

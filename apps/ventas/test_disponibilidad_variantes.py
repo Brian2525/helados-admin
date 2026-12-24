@@ -17,6 +17,7 @@ from apps.inventario.models import (
     VarianteProducto,
 )
 from apps.inventario.services_alertas import obtener_alertas_inventario
+from apps.inventario.services import existencia_teorica_diaria
 from apps.sucursales.acceso import EMPRESA_ACTIVA
 from apps.sucursales.models import Empresa, Sucursal
 from apps.usuarios.models import EmpresaUsuario, PerfilUsuario
@@ -66,7 +67,7 @@ class DisponibilidadVariantesSucursalTests(TestCase):
         cls.sucursal_a1.usuarios.add(cls.operador_a, cls.vendedor_solo)
         cls.sucursal_a2.usuarios.add(cls.operador_a)
 
-        cls.helado = Producto.objects.create(nombre="Helado suave", controlar_inventario=False)
+        cls.helado = Producto.objects.create(nombre="Helado suave", empresa=cls.empresa_a, controlar_inventario=False)
         cls.vainilla = VarianteProducto.objects.create(
             producto=cls.helado, nombre="Vainilla", precio_venta=Decimal("20.00")
         )
@@ -80,7 +81,7 @@ class DisponibilidadVariantesSucursalTests(TestCase):
             producto=cls.helado, nombre="Menta", precio_venta=Decimal("25.00"), activo=False
         )
 
-        cls.paleta = Producto.objects.create(nombre="Paleta", controlar_inventario=False)
+        cls.paleta = Producto.objects.create(nombre="Paleta", empresa=cls.empresa_a, controlar_inventario=False)
         cls.paleta_limon = VarianteProducto.objects.create(
             producto=cls.paleta, nombre="Limón", precio_venta=Decimal("15.00")
         )
@@ -154,7 +155,7 @@ class DisponibilidadVariantesSucursalTests(TestCase):
             html=True,
         )
 
-        # En Sucursal A2 y Sucursal B1 siguen intactas las 3 variantes activas
+        # Otra sucursal de A comparte el catálogo; B no ve el producto de A.
         _, cat_a2 = self._catalogo_pos(self.admin_a, self.sucursal_a2, empresa=self.empresa_a)
         self.assertEqual(
             [v["nombre"] for v in cat_a2[str(self.helado.pk)]["variantes"]],
@@ -162,10 +163,7 @@ class DisponibilidadVariantesSucursalTests(TestCase):
         )
 
         _, cat_b1 = self._catalogo_pos(self.admin_b, self.sucursal_b1, empresa=self.empresa_b)
-        self.assertEqual(
-            [v["nombre"] for v in cat_b1[str(self.helado.pk)]["variantes"]],
-            ["Chocolate", "Combinado", "Vainilla"],
-        )
+        self.assertNotIn(str(self.helado.pk), cat_b1)
 
     def test_rehabilitar_variante_la_devuelve_al_pos_y_nuevas_variantes_quedan_habilitadas(self):
         VarianteSucursalDeshabilitada.objects.create(
@@ -502,6 +500,7 @@ class DisponibilidadVariantesSucursalTests(TestCase):
     def test_variante_excluida_se_oculta_en_inventario_y_cierre_diario_de_esa_sucursal(self):
         base = Producto.objects.create(
             nombre="Helado base (Bolsas de helado)",
+            empresa=self.empresa_a,
             tipo=Producto.TipoProducto.INSUMO,
             registrar_venta_diaria=False,
             controlar_inventario=True,
@@ -613,3 +612,37 @@ class DisponibilidadVariantesSucursalTests(TestCase):
         resp_a2 = self.client.get(reverse("inventario:revisar_inventario"))
         self.assertContains(resp_a2, "Bolsa helado de chocolate")
         self.assertContains(resp_a2, "Bolsa helado de vainilla")
+
+    def test_reportes_de_inventario_no_incluyen_catalogo_de_otra_empresa(self):
+        producto_a = Producto.objects.create(
+            nombre="Insumo A", empresa=self.empresa_a, tipo="insumo", controlar_inventario=True,
+        )
+        variante_a = VarianteProducto.objects.create(producto=producto_a, nombre="A")
+        producto_b = Producto.objects.create(
+            nombre="Insumo B", empresa=self.empresa_b, tipo="insumo", controlar_inventario=True,
+        )
+        variante_b = VarianteProducto.objects.create(producto=producto_b, nombre="B")
+
+        existencias = existencia_teorica_diaria(self.sucursal_a1, timezone.localdate())
+        self.assertEqual({fila["variante"].pk for fila in existencias}, {variante_a.pk})
+
+        ayer = timezone.localdate() - timedelta(days=1)
+        corte = InventarioInicialAutorizado.objects.create(
+            sucursal=self.sucursal_a1,
+            usuario=self.admin_a,
+            estado=InventarioInicialAutorizado.Estado.AUTORIZADO,
+            fecha_corte=timezone.now() - timedelta(days=2),
+        )
+        InventarioInicialDetalle.objects.create(inventario=corte, variante=variante_a, cantidad=Decimal("5"))
+        InventarioDiario.objects.create(
+            sucursal=self.sucursal_a1, fecha=ayer, variante=variante_a,
+            cantidad=Decimal("5"), cantidad_teorica=Decimal("5"),
+        )
+        alertas = obtener_alertas_inventario(
+            fecha=ayer,
+            sucursales=Sucursal.objects.filter(pk=self.sucursal_a1.pk),
+        )
+        self.assertEqual(alertas["resumen"]["sin_conteo"], 0)
+        self.assertNotIn(variante_b.pk, {
+            alerta["variante"].pk for alerta in alertas["alertas"] if alerta["variante"]
+        })

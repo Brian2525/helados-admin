@@ -5,7 +5,7 @@
         <section class="mt-6 rounded-xl border border-blue-200 bg-white p-5" aria-labelledby="que-pedir-hoy">
             <h2 id="que-pedir-hoy" class="text-lg font-semibold text-gray-800">Qué pedir hoy</h2>
             <p class="mt-1 text-sm text-gray-600">Consulta para compra centralizada. Verifica los pedidos pendientes antes de contactar al proveedor.</p>
-            <p class="mt-1 text-sm text-gray-600">Empresa: <strong>{% if empresa_activa %}{{ empresa_activa.nombre }}{% else %}todas las empresas permitidas{% endif %}</strong> · <a class="text-blue-700 underline" href="{% url 'sucursales:empresas' %}">Cambiar empresa</a></p>
+            <p class="mt-1 text-sm text-gray-600">Empresa: <strong>{% if empresa_activa %}{{ empresa_activa.nombre }}{% else %}todas las empresas permitidas{% endif %}</strong>{% if puede_cambiar_empresa %} · <a class="text-blue-700 underline" href="{% url 'sucursales:empresas' %}">Cambiar empresa</a>{% endif %}</p>
 
             <p class="mt-2 text-xs text-gray-600">Cobertura = existencia actual ÷ consumo diario promedio de las últimas cuatro semanas completas.</p>
 

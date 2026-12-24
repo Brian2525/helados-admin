@@ -91,12 +91,22 @@ class ConfiguracionCompraInsumo(models.Model):
 
     def clean(self):
         super().clean()
+        self.validar_empresa_variante()
         if self.proveedor.propietario_id != self.empresa.propietario_id:
             raise ValidationError({"proveedor": "El proveedor debe pertenecer al propietario de la empresa."})
         if not self.proveedor.activo:
             raise ValidationError({"proveedor": "El proveedor debe estar activo."})
         if not self.variante.producto.controlar_inventario:
             raise ValidationError({"variante": "El insumo debe controlar inventario."})
+
+    def validar_empresa_variante(self):
+        if (self.empresa_id and self.variante_id
+                and self.variante.producto.empresa_id != self.empresa_id):
+            raise ValidationError({"variante": "El insumo debe pertenecer a la empresa de la compra."})
+
+    def save(self, *args, **kwargs):
+        self.validar_empresa_variante()
+        return super().save(*args, **kwargs)
     
 class CuentaPorPagar(models.Model):
     def clean(self):

@@ -1,5 +1,6 @@
 
 from django.utils import timezone
+from django.db.models import Q
 
 from apps.sucursales.models import Sucursal
 from apps.sucursales.acceso import sucursales_operativas
@@ -31,16 +32,22 @@ def obtener_alertas_inventario(*, fecha, sucursales):
             ),
         }
 
-    sucursales = sucursales_operativas(
+    sucursales = list(sucursales_operativas(
         Sucursal.objects.filter(pk__in=sucursales)
-    ).order_by("nombre")
+    ).order_by("nombre"))
+
+    empresas = {s.empresa_id for s in sucursales if s.empresa_id is not None}
+    incluye_legadas = any(s.empresa_id is None for s in sucursales)
+    propiedad = Q(producto__empresa_id__in=empresas)
+    if incluye_legadas:
+        propiedad |= Q(producto__empresa__isnull=True)
 
     variantes = list(
         VarianteProducto.objects.filter(
             activo=True,
             producto__activo=True,
             producto__controlar_inventario=True,
-        ).select_related("producto")
+        ).filter(propiedad).select_related("producto")
     )
 
     variantes_por_id = {

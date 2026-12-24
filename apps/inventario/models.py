@@ -99,6 +99,18 @@ class RecetaDetalle(models.Model):
         if tipo == "terminado":
             raise ValidationError("El insumo debe ser un producto tipo insumo o ambos.")
 
+        self.validar_empresa()
+
+    def validar_empresa(self):
+        if (self.receta_id and self.insumo_id
+                and self.receta.variante_vendida.producto.empresa_id
+                != self.insumo.producto.empresa_id):
+            raise ValidationError("El insumo y la variante vendida deben pertenecer a la misma empresa.")
+
+    def save(self, *args, **kwargs):
+        self.validar_empresa()
+        return super().save(*args, **kwargs)
+
     def __str__(self):
         return f"{self.receta.variante_vendida} -> {self.insumo} ({self.cantidad})"
 
@@ -230,6 +242,13 @@ class MovimientoInventario(models.Model):
     def clean(self):
         if self.cantidad <= 0:
             raise ValidationError("La cantidad del movimiento debe ser mayor que cero.")
+        if (self.sucursal_id and self.variante_id
+                and self.sucursal.empresa_id != self.variante.producto.empresa_id):
+            raise ValidationError("La variante debe pertenecer a la empresa de la sucursal.")
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        return super().save(*args, **kwargs)
 
     @property
     def es_entrada(self):
@@ -255,7 +274,14 @@ class MovimientoInventario(models.Model):
 class CategoriaProducto(models.Model):
     nombre = models.CharField(
         max_length=100,
-        unique=True
+    )
+
+    empresa = models.ForeignKey(
+        "sucursales.Empresa",
+        on_delete=models.PROTECT,
+        related_name="categorias_producto",
+        null=True,
+        blank=True,
     )
 
     descripcion = models.TextField(
@@ -278,6 +304,17 @@ class CategoriaProducto(models.Model):
         ordering = ["nombre"]
         verbose_name = "Categoría de producto"
         verbose_name_plural = "Categorías de productos"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["empresa", "nombre"],
+                name="unique_categoria_producto_por_empresa",
+            ),
+            models.UniqueConstraint(
+                fields=["nombre"],
+                condition=models.Q(empresa__isnull=True),
+                name="unique_categoria_producto_sin_empresa",
+            ),
+        ]
 
     def __str__(self):
         return self.nombre
@@ -295,6 +332,14 @@ class Producto(models.Model):
 
     nombre = models.CharField(
         max_length=200
+    )
+
+    empresa = models.ForeignKey(
+        "sucursales.Empresa",
+        on_delete=models.PROTECT,
+        related_name="productos",
+        null=True,
+        blank=True,
     )
 
     tipo = models.CharField(
@@ -355,6 +400,15 @@ class Producto(models.Model):
 
     class Meta:
         ordering = ["nombre"]
+
+    def clean(self):
+        super().clean()
+        if self.categoria_id and self.empresa_id != self.categoria.empresa_id:
+            raise ValidationError({"categoria": "La categoría debe pertenecer a la misma empresa que el producto."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         return self.nombre
@@ -536,6 +590,16 @@ class InventarioDiario(models.Model):
         auto_now=True
     )
 
+    def clean(self):
+        super().clean()
+        if (self.sucursal_id and self.variante_id
+                and self.sucursal.empresa_id != self.variante.producto.empresa_id):
+            raise ValidationError({"variante": "La variante debe pertenecer a la empresa de la sucursal."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        return super().save(*args, **kwargs)
+
     @property
     def inventario_inicial(self):
 
@@ -688,6 +752,13 @@ class InventarioInicialDetalle(models.Model):
             raise ValidationError(
                 "La existencia inicial no puede ser negativa."
             )
+        if (self.inventario_id and self.variante_id
+                and self.inventario.sucursal.empresa_id != self.variante.producto.empresa_id):
+            raise ValidationError("La variante debe pertenecer a la empresa de la sucursal.")
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        return super().save(*args, **kwargs)
 
 ###
 ###
@@ -865,6 +936,24 @@ class VarianteModificador(models.Model):
                     "Una variante no puede consumirse "
                     "a sí misma."
                 )
+
+            self.validar_empresa()
+
+    def validar_empresa(self):
+        if not (self.modificador_id and self.variante_id):
+            return
+        empresa_id = self.variante.producto.empresa_id
+        if self.modificador.insumo_id and empresa_id != self.modificador.insumo.producto.empresa_id:
+            raise ValidationError("El insumo del modificador debe pertenecer a la misma empresa.")
+        otras_empresas = self.modificador.variantes_configuradas.exclude(pk=self.pk).exclude(
+            variante__producto__empresa_id=empresa_id
+        )
+        if otras_empresas.exists():
+            raise ValidationError("El modificador no puede compartirse entre empresas.")
+
+    def save(self, *args, **kwargs):
+        self.validar_empresa()
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.variante} - {self.modificador}"

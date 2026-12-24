@@ -318,9 +318,12 @@ def toppings_vendidos_periodo(
     # IDENTIFICAR PRODUCTO COMERCIAL TOPPING
     # ==========================================
 
-    producto_topping = Producto.objects.get(
-        nombre__iexact="Topping"
-    )
+    producto_topping = Producto.objects.filter(
+        nombre__iexact="Topping",
+        empresa_id=sucursal.empresa_id,
+    ).first()
+    if producto_topping is None:
+        return []
 
     # ==========================================
     # CONFIGURACIÓN COMERCIAL DE JARABES
@@ -408,6 +411,9 @@ def toppings_vendidos_periodo(
     modificadores = (
         VentaDetalleModificador.objects
         .filter(
+            insumo__producto__empresa_id=sucursal.empresa_id,
+        )
+        .filter(
             venta_detalle__venta__sucursal=sucursal,
             venta_detalle__venta__fecha_hora__date__range=(
                 fecha_inicio,
@@ -418,17 +424,8 @@ def toppings_vendidos_periodo(
             ),
         )
         .filter(
-
-            # Toppings sólidos.
-
-            Q(
-                insumo__producto=producto_topping
-            )
-
+            Q(insumo__producto=producto_topping)
             |
-
-            # Jarabes vendidos como extras de pago.
-
             Q(
                 insumo_id__in=jarabes.keys(),
                 precio_extra__gt=0,

@@ -19,7 +19,7 @@ class SugerenciaCompraTests(TestCase):
         self.empresa = Empresa.objects.create(nombre="Helados", propietario=self.dueno)
         self.sucursal = Sucursal.objects.create(nombre="Centro", empresa=self.empresa)
         self.base = VarianteProducto.objects.create(
-            producto=Producto.objects.create(nombre="Base", tipo="insumo", controlar_inventario=True),
+            producto=Producto.objects.create(nombre="Base", empresa=self.empresa, tipo="insumo", controlar_inventario=True),
             nombre="Vainilla", unidad_medida="l",
         )
         self.proveedor = Proveedor.objects.create(propietario=self.dueno, nombre="Proveedor", activo=True)

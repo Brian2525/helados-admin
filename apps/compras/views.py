@@ -34,6 +34,7 @@ from apps.core.mixins import SucursalQuerysetMixin, SucursalFormMixin,SucursalPe
 from .queries_recomendacion import tablas_recomendacion_compra
 from .models import ConfiguracionCompraInsumo
 from apps.inventario.models import VarianteProducto
+from apps.sucursales.acceso import empresas_del_usuario, sucursales_en_contexto
 import re
 
 
@@ -54,19 +55,21 @@ class RecomendacionesCompraView(LoginRequiredMixin, UserPassesTestMixin, ModuleP
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context["tablas_compra"] = tablas_recomendacion_compra(self.get_sucursales_usuario())
+        sucursales_empresa = sucursales_en_contexto(self.request)
+        context["tablas_compra"] = tablas_recomendacion_compra(sucursales_empresa)
         for tabla in context["tablas_compra"]:
             for grupo in tabla["proveedores"] + tabla["proveedores_sucursal"]:
                 grupo["telefono_whatsapp"] = telefono_whatsapp(grupo["proveedor"].telefono)
         context["sin_configurar"] = []
-        empresas = {s.empresa_id: s.empresa for s in self.get_sucursales_usuario().select_related("empresa") if s.empresa_id}
+        empresas = {s.empresa_id: s.empresa for s in sucursales_empresa.select_related("empresa") if s.empresa_id}
         variantes = VarianteProducto.objects.filter(activo=True, producto__activo=True, producto__controlar_inventario=True, producto__tipo__in=["insumo", "ambos"]).select_related("producto")
         for empresa in empresas.values():
             configuradas = ConfiguracionCompraInsumo.objects.filter(empresa=empresa).values_list("variante_id", flat=True)
-            faltantes = variantes.exclude(pk__in=configuradas)
+            faltantes = variantes.filter(producto__empresa=empresa).exclude(pk__in=configuradas)
             if faltantes.exists():
                 context["sin_configurar"].append({"empresa": empresa, "variantes": faltantes})
         perfil = getattr(self.request.user, "perfil", None)
+        context["puede_cambiar_empresa"] = empresas_del_usuario(self.request.user).count() > 1
         context["puede_ajustar_inventario"] = (
             self.request.user.is_superuser or bool(perfil and perfil.inventario)
         )

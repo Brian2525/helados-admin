@@ -182,6 +182,28 @@ class AdministracionEstructuraTests(TestCase):
         self.assertTrue(Empresa.objects.filter(nombre="Empresa autorizada").exists())
         self.assertEqual(self.client.get(reverse("sucursales:create")).status_code, 200)
 
+    def test_alta_sucursal_muestra_tipo_requerido_y_error_en_consola(self):
+        self.activar_empresa(self.administrador, self.empresa_admin)
+        respuesta = self.client.post(reverse("sucursales:create"), {"nombre": "Nueva sucursal"})
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIn("tipo", respuesta.context["form"].errors)
+        self.assertContains(respuesta, "No se pudo guardar la sucursal")
+        self.assertContains(respuesta, 'name="tipo"')
+        self.assertContains(respuesta, 'id="sucursal-form-errors"')
+        self.assertContains(respuesta, "console.error")
+        self.assertFalse(Sucursal.objects.filter(nombre="Nueva sucursal").exists())
+
+    def test_alta_sucursal_con_tipo_se_guarda_en_empresa_activa(self):
+        self.activar_empresa(self.administrador, self.empresa_admin)
+        respuesta = self.client.post(reverse("sucursales:create"), {
+            "nombre": "Nueva sucursal", "tipo": Sucursal.Tipo.OPERATIVA, "activa": "on",
+        })
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertTrue(Sucursal.objects.filter(
+            nombre="Nueva sucursal", empresa=self.empresa_admin,
+            tipo=Sucursal.Tipo.OPERATIVA,
+        ).exists())
+
     def test_administrador_de_empresa_puede_gestionar_solo_su_empresa(self):
         self.activar_empresa(self.admin_empresa, self.empresa_admin)
         lista = self.client.get(reverse("sucursales:empresas"))

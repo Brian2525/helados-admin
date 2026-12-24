@@ -1,4 +1,6 @@
 from django.contrib import admin
+from django.db.models import Q
+from apps.sucursales.acceso import empresa_activa
 from .models import (
     ResumenSemanal,
     VarianteSucursalDeshabilitada,
@@ -10,6 +12,27 @@ from .models import (
 
 
 # Register your models here.
+
+
+def empresas_admin_permitidas(request):
+    if request.user.is_superuser:
+        return None
+    empresa = empresa_activa(request)
+    return [empresa.pk] if empresa else []
+
+
+class AdminEmpresaQuerysetMixin:
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        empresas = empresas_admin_permitidas(request)
+        return qs if empresas is None else qs.filter(sucursal__empresa_id__in=empresas)
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        empresas = empresas_admin_permitidas(request)
+        if empresas is not None and db_field.name == "sucursal":
+            from apps.sucursales.models import Sucursal
+            kwargs["queryset"] = Sucursal.objects.filter(empresa_id__in=empresas)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
 class VentaDetalleModificadorAdmin(admin.ModelAdmin):
@@ -54,6 +77,15 @@ class VentaDetalleModificadorAdmin(admin.ModelAdmin):
     def has_add_permission(self, request):
         return False
 
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        empresas = empresas_admin_permitidas(request)
+        if empresas is None:
+            return qs
+        return qs.filter(venta_detalle__venta__sucursal__empresa_id__in=empresas).filter(
+            Q(insumo__isnull=True) | Q(insumo__producto__empresa_id__in=empresas)
+        )
+
     def has_change_permission(self, request, obj=None):
         return False
 
@@ -62,13 +94,13 @@ class VentaDetalleModificadorAdmin(admin.ModelAdmin):
 
 
 
-class VentaAdmin(admin.ModelAdmin):
+class VentaAdmin(AdminEmpresaQuerysetMixin, admin.ModelAdmin):
     list_display = ("sucursal" ,"fecha_hora", "total", "usuario", "estado")
     list_filter = ("sucursal", "usuario", "fecha_hora", "estado")
     search_fields = ("sucursal__nombre", "usuario__username")
 
 
-class VentaDiariaAdmin(admin.ModelAdmin): 
+class VentaDiariaAdmin(AdminEmpresaQuerysetMixin, admin.ModelAdmin):
     list_display=("sucursal","fecha",)
 
 
@@ -112,7 +144,25 @@ class VentaDetalleAdmin(admin.ModelAdmin):
     def sucursal(self, obj):
         return obj.venta.sucursal
 
-class ResumenSemanalAdmin(admin.ModelAdmin):
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        empresas = empresas_admin_permitidas(request)
+        return qs if empresas is None else qs.filter(
+            venta__sucursal__empresa_id__in=empresas,
+            variante__producto__empresa_id__in=empresas,
+        )
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        empresas = empresas_admin_permitidas(request)
+        if empresas is not None:
+            if db_field.name == "venta":
+                kwargs["queryset"] = Venta.objects.filter(sucursal__empresa_id__in=empresas)
+            elif db_field.name == "variante":
+                from apps.inventario.models import VarianteProducto
+                kwargs["queryset"] = VarianteProducto.objects.filter(producto__empresa_id__in=empresas)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+class ResumenSemanalAdmin(AdminEmpresaQuerysetMixin, admin.ModelAdmin):
     list_display = ("sucursal", "fecha_inicio", "fecha_fin", "total_ventas", "total_gastos",)
     list_filter = ("sucursal", "fecha_inicio", "fecha_fin")
     search_fields = ("sucursal__nombre",)
@@ -128,6 +178,25 @@ class VarianteSucursalDeshabilitadaAdmin(admin.ModelAdmin):
         "variante__producto__nombre",
     )
     list_select_related = ("sucursal", "variante", "variante__producto")
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        empresas = empresas_admin_permitidas(request)
+        return qs if empresas is None else qs.filter(
+            sucursal__empresa_id__in=empresas,
+            variante__producto__empresa_id__in=empresas,
+        )
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        empresas = empresas_admin_permitidas(request)
+        if empresas is not None:
+            if db_field.name == "sucursal":
+                from apps.sucursales.models import Sucursal
+                kwargs["queryset"] = Sucursal.objects.filter(empresa_id__in=empresas)
+            elif db_field.name == "variante":
+                from apps.inventario.models import VarianteProducto
+                kwargs["queryset"] = VarianteProducto.objects.filter(producto__empresa_id__in=empresas)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
 admin.site.register(VentaDetalle, VentaDetalleAdmin)

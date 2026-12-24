@@ -154,6 +154,19 @@ class PromocionDetalle(models.Model):
         ),
     )
 
+    def clean(self):
+        super().clean()
+        empresa_id = self.producto.empresa_id if self.producto_id else None
+        if self.pk and empresa_id is not None:
+            if self.variantes_elegibles.exclude(producto__empresa_id=empresa_id).exists():
+                raise ValidationError({"variantes_elegibles": "Las variantes deben pertenecer a la empresa del producto promocionado."})
+            if self.sucursales.exclude(empresa_id=empresa_id).exists():
+                raise ValidationError({"sucursales": "Las sucursales deben pertenecer a la empresa del producto promocionado."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        return super().save(*args, **kwargs)
+
     def __str__(self):
 
         producto = (

@@ -336,6 +336,10 @@ class VentaDetalle(models.Model):
     def clean(self):
         errors = {}
 
+        if (self.venta_id and self.variante_id
+                and self.venta.sucursal.empresa_id != self.variante.producto.empresa_id):
+            errors["variante"] = "La variante debe pertenecer a la empresa de la sucursal de la venta."
+
         if self.cantidad is None or self.cantidad <= 0:
             errors["cantidad"] = "La cantidad debe ser mayor que cero."
 
@@ -346,6 +350,9 @@ class VentaDetalle(models.Model):
             raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
+        if (self.venta_id and self.variante_id
+                and self.venta.sucursal.empresa_id != self.variante.producto.empresa_id):
+            raise ValidationError({"variante": "La variante debe pertenecer a la empresa de la sucursal de la venta."})
         if not self.producto_nombre:
             self.producto_nombre = self.variante.producto.nombre
 
@@ -724,6 +731,20 @@ class VentaDetalleModificador(models.Model):
                 name="venta_modificador_precio_positivo",
             ),
         ]
+
+    def clean(self):
+        super().clean()
+        if not self.venta_detalle_id:
+            return
+        empresa_id = self.venta_detalle.venta.sucursal.empresa_id
+        if self.insumo_id and self.insumo.producto.empresa_id != empresa_id:
+            raise ValidationError({"insumo": "El insumo debe pertenecer a la empresa de la sucursal de la venta."})
+        if self.modificador_id and self.modificador.insumo_id != self.insumo_id:
+            raise ValidationError({"modificador": "El modificador no corresponde al insumo configurado."})
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.venta_detalle} - {self.nombre}"

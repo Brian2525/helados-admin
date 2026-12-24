@@ -61,7 +61,7 @@ from .forms import (
 )
 from .models import Producto, VarianteProducto, InventarioDiario, Receta, MovimientoInventario, InventarioInicialAutorizado, InventarioInicialDetalle
 from apps.sucursales.models import Sucursal
-from apps.sucursales.acceso import sucursales_operativas
+from apps.sucursales.acceso import EMPRESA_ACTIVA, empresa_activa, empresas_del_usuario, sucursales_operativas
 from apps.ventas.models import CierreDiario
 from apps.core.mixins import (
     SucursalQuerysetMixin,
@@ -82,13 +82,24 @@ from .services import (
 from .presentacion import etiqueta_unidad_inventario, formatear_existencia
 
 
+def productos_en_contexto(request):
+    if request.user.is_superuser and EMPRESA_ACTIVA not in request.session:
+        return Producto.objects.all()
+    empresa = empresa_activa(request)
+    if empresa is None:
+        return Producto.objects.none()
+    return Producto.objects.filter(empresa=empresa)
+
+
 class ProductoListView(ModulePermissionMixin, LoginRequiredMixin, ListView):
     module_permission = "administracion"
     model = Producto
     template_name = "inventario/productos/producto_list.html"
     context_object_name = "productos"
     paginate_by = 20
-    module_permission = "finanzas"
+
+    def get_queryset(self):
+        return productos_en_contexto(self.request)
 
 
 class ProductoCreateView(ModulePermissionMixin, LoginRequiredMixin, CreateView):
@@ -98,16 +109,29 @@ class ProductoCreateView(ModulePermissionMixin, LoginRequiredMixin, CreateView):
     template_name = "inventario/productos/producto_form.html"
     success_url = reverse_lazy("inventario:producto_list")
 
-    module_permission = "finanzas"
+
+    def form_valid(self, form):
+        empresa = empresa_activa(self.request)
+        if EMPRESA_ACTIVA in self.request.session and empresa is None:
+            raise PermissionDenied
+        if empresa is None:
+            empresas = empresas_del_usuario(self.request.user)
+            if empresas.count() != 1:
+                raise PermissionDenied
+            empresa = empresas.first()
+        form.instance.empresa = empresa
+        return super().form_valid(form)
 
 
-class ProductoUpdateView(LoginRequiredMixin, UpdateView):
-    module_permission = "administracion"
+class ProductoUpdateView(ModulePermissionMixin, LoginRequiredMixin, UpdateView):
     model = Producto
     module_permission = "administracion"
     form_class = ProductoForm
     template_name = "inventario/productos/producto_form.html"
     success_url = reverse_lazy("inventario:producto_list")
+
+    def get_queryset(self):
+        return productos_en_contexto(self.request)
 
 
 class ProductoDeleteView(ModulePermissionMixin, LoginRequiredMixin, DeleteView):
@@ -117,19 +141,21 @@ class ProductoDeleteView(ModulePermissionMixin, LoginRequiredMixin, DeleteView):
     template_name = "inventario/productos/producto_confirm_delete.html"
     success_url = reverse_lazy("inventario:producto_list")
 
+    def get_queryset(self):
+        return productos_en_contexto(self.request)
+
 
 # variantes de producto
 
 
-class VarianteProductoListView(LoginRequiredMixin, ListView):
+class VarianteProductoListView(ModulePermissionMixin, LoginRequiredMixin, ListView):
     module_permission = "administracion"
     model = VarianteProducto
     template_name = "inventario/productos/variantes_productos/variante_list.html"
     context_object_name = "variantes"
 
     def dispatch(self, request, *args, **kwargs):
-
-        self.producto = get_object_or_404(Producto, pk=kwargs["producto_id"])
+        self.producto = get_object_or_404(productos_en_contexto(request), pk=kwargs["producto_id"])
 
         return super().dispatch(request, *args, **kwargs)
 
@@ -148,15 +174,14 @@ class VarianteProductoListView(LoginRequiredMixin, ListView):
         return context
 
 
-class VarianteProductoCreateView(LoginRequiredMixin, CreateView):
+class VarianteProductoCreateView(ModulePermissionMixin, LoginRequiredMixin, CreateView):
     module_permission = "administracion"
     model = VarianteProducto
     form_class = VarianteProductoForm
     template_name = "inventario/productos/variantes_productos/variante_form.html"
 
     def dispatch(self, request, *args, **kwargs):
-
-        self.producto = get_object_or_404(Producto, pk=kwargs["producto_id"])
+        self.producto = get_object_or_404(productos_en_contexto(request), pk=kwargs["producto_id"])
 
         return super().dispatch(request, *args, **kwargs)
 
@@ -187,7 +212,7 @@ class VarianteProductoCreateView(LoginRequiredMixin, CreateView):
         return context
 
 
-class VarianteProductoUpdateView(LoginRequiredMixin, UpdateView):
+class VarianteProductoUpdateView(ModulePermissionMixin, LoginRequiredMixin, UpdateView):
 
     module_permission = "administracion"
     model = VarianteProducto
@@ -196,8 +221,7 @@ class VarianteProductoUpdateView(LoginRequiredMixin, UpdateView):
     context_object_name = "variante"
 
     def dispatch(self, request, *args, **kwargs):
-
-        self.producto = get_object_or_404(Producto, pk=kwargs["producto_id"])
+        self.producto = get_object_or_404(productos_en_contexto(request), pk=kwargs["producto_id"])
 
         return super().dispatch(request, *args, **kwargs)
 
@@ -230,7 +254,7 @@ class VarianteProductoUpdateView(LoginRequiredMixin, UpdateView):
         return super().form_valid(form)
 
 
-class VarianteProductoDeleteView(SucursalQuerysetMixin, LoginRequiredMixin, DeleteView):
+class VarianteProductoDeleteView(ModulePermissionMixin, SucursalQuerysetMixin, LoginRequiredMixin, DeleteView):
     module_permission = "administracion"
     model = VarianteProducto
     template_name = (
@@ -240,7 +264,9 @@ class VarianteProductoDeleteView(SucursalQuerysetMixin, LoginRequiredMixin, Dele
 
     def dispatch(self, request, *args, **kwargs):
 
-        self.producto = get_object_or_404(Producto, pk=kwargs["producto_id"])
+        self.producto = get_object_or_404(
+            productos_en_contexto(request), pk=kwargs["producto_id"]
+        )
 
         return super().dispatch(request, *args, **kwargs)
 
@@ -313,6 +339,10 @@ class InventarioDiarioView(SucursalPermissionMixin, LoginRequiredMixin, View):
                             "producto__categoria")
         )
         if sucursal is not None:
+            if sucursal.empresa_id is not None:
+                qs = qs.filter(producto__empresa_id=sucursal.empresa_id)
+            else:
+                qs = qs.filter(producto__empresa__isnull=True)
             qs = qs.exclude(sucursales_deshabilitadas__sucursal=sucursal)
 
         return qs.order_by(
@@ -914,6 +944,9 @@ class PreparacionCreateView(
     form_class = PreparacionForm
 
     def get_variante(self):
+        empresa_id = self.request.sucursal_activa.empresa_id
+        filtro_empresa = ({"producto__empresa_id": empresa_id} if empresa_id is not None
+                          else {"producto__empresa__isnull": True})
 
         return get_object_or_404(
             VarianteProducto.objects.select_related("producto").exclude(
@@ -940,6 +973,7 @@ class PreparacionCreateView(
             variante_vendida=variante,
             activa=True,
             momento_consumo=(Receta.MomentoConsumo.PREPARACION),
+            **filtro_empresa,
         )
 
         context["variante"] = variante
@@ -999,6 +1033,10 @@ class PreparacionListView(
             .distinct()
             .order_by("nombre")
         )
+        empresa_id = self.request.sucursal_activa.empresa_id
+        variantes_preparacion = variantes_preparacion.filter(
+            producto__empresa_id=empresa_id
+        ) if empresa_id is not None else variantes_preparacion.filter(producto__empresa__isnull=True)
 
         # Productos que tienen variantes preparables.
         productos = list(
@@ -1065,6 +1103,10 @@ class MovimientoInventarioCatalogoView(
             .select_related("producto__categoria")
             .order_by("producto__categoria__nombre", "producto__categoria_id", "producto__nombre", "nombre")
         )
+        if self.request.sucursal_activa.empresa_id is not None:
+            variantes = variantes.filter(producto__empresa_id=self.request.sucursal_activa.empresa_id)
+        else:
+            variantes = variantes.filter(producto__empresa__isnull=True)
 
         grupos = []
         for _, elementos in groupby(variantes, key=lambda variante: variante.producto.categoria_id):
@@ -1101,6 +1143,9 @@ class MovimientoInventarioConSaldoView(
     mensaje_movimiento = ""
 
     def get_variante(self):
+        empresa_id = self.request.sucursal_activa.empresa_id
+        filtro_empresa = ({"producto__empresa_id": empresa_id} if empresa_id is not None
+                          else {"producto__empresa__isnull": True})
         return get_object_or_404(
             VarianteProducto.objects.select_related("producto").exclude(
                 sucursales_deshabilitadas__sucursal=self.request.sucursal_activa
@@ -1109,6 +1154,7 @@ class MovimientoInventarioConSaldoView(
             activo=True,
             producto__activo=True,
             producto__controlar_inventario=True,
+            **filtro_empresa,
         )
 
     def get_saldo(self, variante):
@@ -1599,7 +1645,7 @@ class InventarioInicialPOSView(
         return super().dispatch(request, *args, **kwargs)
 
     def get_variantes(self):
-        return (
+        qs = (
             VarianteProducto.objects
             .filter(
                 activo=True,
@@ -1612,6 +1658,8 @@ class InventarioInicialPOSView(
                 "nombre",
             )
         )
+        empresa_id = self.request.sucursal_activa.empresa_id
+        return qs.filter(producto__empresa_id=empresa_id) if empresa_id is not None else qs.filter(producto__empresa__isnull=True)
 
     def inicializado(self, sucursal):
         return MovimientoInventario.objects.filter(
@@ -1793,7 +1841,7 @@ class InventarioInicialPOSView(
         return super().dispatch(request, *args, **kwargs)
 
     def get_variantes(self):
-        return list(
+        qs = (
             VarianteProducto.objects.filter(
                 activo=True,
                 producto__activo=True,
@@ -1805,6 +1853,9 @@ class InventarioInicialPOSView(
             .select_related("producto")
             .order_by("producto__nombre", "nombre", "id")
         )
+        empresa_id = self.request.sucursal_activa.empresa_id
+        qs = qs.filter(producto__empresa_id=empresa_id) if empresa_id is not None else qs.filter(producto__empresa__isnull=True)
+        return list(qs)
 
     def get_autorizacion(self, sucursal):
         return (
@@ -2117,6 +2168,18 @@ class RevisarInventarioView(
         existencias = self.get_existencias(
             fecha_hora_consulta=fecha_hora_consulta
         )
+
+        empresa_id = self.request.sucursal_activa.empresa_id
+        if empresa_id is None:
+            existencias = [
+                item for item in existencias
+                if item["variante"].producto.empresa_id is None
+            ]
+        else:
+            existencias = [
+                item for item in existencias
+                if item["variante"].producto.empresa_id == empresa_id
+            ]
 
         inventarios = []
         categorias = set()
