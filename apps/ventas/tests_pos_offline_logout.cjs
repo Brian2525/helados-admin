@@ -63,5 +63,18 @@ vm.runInNewContext(script, {document: {querySelectorAll: () => [form]}, navigato
     await formSinRequestSubmit.handler({preventDefault() {}});
     assert.equal(formSinRequestSubmit.enviado, true);
     assert.deepEqual(ventas.map(v => v.uuid), ["A", "B"]);
-    console.log("Salida POS y pendientes conservadas: 8 casos correctos");
+    const formConError = {dataset: {}, addEventListener(_tipo, handler) { this.handler = handler; },
+        requestSubmit() { this.enviado = true; }};
+    const indexedDBConError = {open() {
+        const req = {};
+        queueMicrotask(() => { req.error = {name: "VersionError"}; req.onerror?.(); });
+        return req;
+    }};
+    vm.runInNewContext(script, {document: {querySelectorAll: () => [formConError]}, navigator,
+        indexedDB: indexedDBConError, caches: {keys: async () => [], delete: async () => true},
+        alert: texto => avisos.push(texto), confirm: () => true});
+    await formConError.handler({preventDefault() {}});
+    assert.equal(formConError.enviado, undefined);
+    assert.match(avisos.at(-1), /almacenamiento\/VersionError/);
+    console.log("Salida POS y diagnóstico seguro: 10 casos correctos");
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -7,6 +7,7 @@ document.querySelectorAll('form[action="{% url 'logout' %}"]').forEach(form => {
             alert("Conéctate para cerrar sesión. Las ventas pendientes siguen guardadas.");
             return;
         }
+        let etapa = "almacenamiento";
         try {
             const db = await new Promise((resolve, reject) => {
                 const req = indexedDB.open("helados-pos-catalogos", 3);
@@ -21,6 +22,7 @@ document.querySelectorAll('form[action="{% url 'logout' %}"]').forEach(form => {
                 req.onsuccess = () => resolve(req.result);
                 req.onerror = () => reject(req.error);
             });
+            etapa = "ventas";
             const ventas = await new Promise((resolve, reject) => {
                 const req = db.transaction("ventas", "readonly").objectStore("ventas").getAll();
                 req.onsuccess = () => resolve(req.result);
@@ -31,6 +33,7 @@ document.querySelectorAll('form[action="{% url 'logout' %}"]').forEach(form => {
                 db.close();
                 return;
             }
+            etapa = "catalogos";
             await new Promise((resolve, reject) => {
                 const tx = db.transaction("catalogos", "readwrite");
                 tx.objectStore("catalogos").clear();
@@ -38,14 +41,16 @@ document.querySelectorAll('form[action="{% url 'logout' %}"]').forEach(form => {
                 tx.onerror = () => reject(tx.error);
             });
             db.close();
+            etapa = "cache";
             for (const name of await caches.keys()) {
                 if (name.startsWith("pos-offline-")) await caches.delete(name);
             }
+            etapa = "envio";
             form.dataset.offlineLogoutReady = "1";
             if (typeof form.requestSubmit === "function") form.requestSubmit();
             else form.submit();
-        } catch (_) {
-            alert("No se pudo proteger la caché local. Reintenta el cierre de sesión con internet.");
+        } catch (error) {
+            alert(`No se pudo cerrar sesión de forma segura. Código: ${etapa}/${error?.name || "Error"}.`);
         }
     });
 });
