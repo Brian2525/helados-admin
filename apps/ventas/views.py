@@ -52,6 +52,7 @@ from apps.sucursales.acceso import (
     empresa_activa,
     empresas_administrables,
     sucursales_del_usuario,
+    sucursales_operativas,
 )
 from .services_cortes import (
     fecha_transicion_cortes, resumen_pendiente_corte,
@@ -2923,21 +2924,27 @@ class DisponibilidadVariantesSucursalView(LoginRequiredMixin, View):
             if empresa is not None:
                 if not empresas_admin.filter(pk=empresa.pk).exists():
                     raise PermissionDenied
-                return Sucursal.objects.filter(empresa=empresa).order_by("nombre")
+                return sucursales_operativas(
+                    Sucursal.objects.filter(empresa=empresa)
+                ).order_by("nombre")
             if request.session[EMPRESA_ACTIVA] is not None:
                 raise PermissionDenied
             if not es_admin_global:
                 raise PermissionDenied
-            return sucursales_del_usuario(user).filter(empresa__isnull=True).order_by("nombre")
+            return sucursales_operativas(
+                sucursales_del_usuario(user).filter(empresa__isnull=True)
+            ).order_by("nombre")
 
         if user.is_superuser:
-            return Sucursal.objects.all().order_by("nombre")
+            return sucursales_operativas(Sucursal.objects.all()).order_by("nombre")
         if not empresas_admin.exists() and not es_admin_global:
             raise PermissionDenied
         filtro = Q(empresa__in=empresas_admin)
         if es_admin_global:
             filtro |= Q(empresa__isnull=True, propietario=user) | Q(empresa__isnull=True, usuarios=user)
-        return Sucursal.objects.filter(filtro).distinct().order_by("nombre")
+        return sucursales_operativas(
+            Sucursal.objects.filter(filtro).distinct()
+        ).order_by("nombre")
 
     def get_variantes_configurables(self, empresa_id):
         return (

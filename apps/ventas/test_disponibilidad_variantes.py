@@ -644,6 +644,7 @@ class DisponibilidadVariantesSucursalTests(TestCase):
         self.assertContains(resp_a2, "Bolsa helado de chocolate")
         self.assertContains(resp_a2, "Bolsa helado de vainilla")
 
+<<<<<<< HEAD
     def test_reportes_de_inventario_no_incluyen_catalogo_de_otra_empresa(self):
         producto_a = Producto.objects.create(
             nombre="Insumo A", empresa=self.empresa_a, tipo="insumo", controlar_inventario=True,
@@ -677,3 +678,63 @@ class DisponibilidadVariantesSucursalTests(TestCase):
         self.assertNotIn(variante_b.pk, {
             alerta["variante"].pk for alerta in alertas["alertas"] if alerta["variante"]
         })
+=======
+    def test_sucursal_administrativa_bloqueada_en_variantes_y_pos(self):
+        sucursal_admin = Sucursal.objects.create(
+            nombre="Oficina Administrativa",
+            empresa=self.empresa_a,
+            propietario=self.admin_a,
+            tipo=Sucursal.Tipo.ADMINISTRATIVA,
+            activa=True,
+        )
+        sucursal_admin.usuarios.add(self.vendedor_solo)
+
+        # 1. En el listado de sucursales no muestra el enlace "Variantes POS" para la administrativa
+        PerfilUsuario.objects.filter(usuario=self.admin_a).update(administracion=True)
+        self._iniciar_sesion(self.admin_a, empresa=self.empresa_a)
+        resp_lista = self.client.get(reverse("sucursales:list"))
+        self.assertEqual(resp_lista.status_code, 200)
+        self.assertContains(resp_lista, "Oficina Administrativa")
+        self.assertContains(
+            resp_lista,
+            f"{self.url_admin}?sucursal={self.sucursal_a1.pk}",
+        )
+        self.assertNotContains(
+            resp_lista,
+            f"{self.url_admin}?sucursal={sucursal_admin.pk}",
+        )
+
+        # 2. En Variantes por sucursal no aparece en el selector y rechaza GET/POST con 404
+        resp_var = self.client.get(self.url_admin)
+        self.assertEqual(resp_var.status_code, 200)
+        self.assertNotContains(resp_var, "Oficina Administrativa")
+        self.assertEqual(
+            self.client.get(f"{self.url_admin}?sucursal={sucursal_admin.pk}").status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.url_admin,
+                {"sucursal": sucursal_admin.pk, "variantes_habilitadas": []},
+            ).status_code,
+            404,
+        )
+
+        # 3. En seleccionar sucursal del POS no aparece y POST no la activa en sesión
+        self._iniciar_sesion(self.vendedor_solo, empresa=self.empresa_a)
+        url_sel = reverse("sucursales:seleccionar_sucursal")
+        resp_sel = self.client.get(url_sel)
+        self.assertEqual(resp_sel.status_code, 200)
+        self.assertNotContains(resp_sel, "Oficina Administrativa")
+        self.assertContains(resp_sel, self.sucursal_a1.nombre)
+
+        resp_post_sel = self.client.post(url_sel, {"sucursal": sucursal_admin.pk})
+        self.assertRedirects(resp_post_sel, url_sel, fetch_redirect_response=False)
+        self.assertNotIn("sucursal_activa_id", self.client.session)
+
+        # 4. Si una sesión tuviera la sucursal administrativa guardada, el POS la invalida y redirige
+        self._iniciar_sesion(self.vendedor_solo, empresa=self.empresa_a, sucursal=sucursal_admin)
+        resp_pos = self.client.get(reverse("ventas:pos_nueva_venta"))
+        self.assertRedirects(resp_pos, url_sel, fetch_redirect_response=False)
+        self.assertNotIn("sucursal_activa_id", self.client.session)
+>>>>>>> 9d565791f02b66d85ba9f6f54918981a3a63d7ed

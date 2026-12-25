@@ -126,6 +126,38 @@ class SelectorEmpresaTests(TestCase):
         self.assertContains(respuesta, "Sucursal Centro")
         self.assertNotContains(respuesta, "Sucursal Norte")
 
+    def test_usuario_con_una_sola_empresa_muestra_su_empresa_sin_selector(self):
+        self.client.force_login(self.operador)
+        respuesta = self.client.get(reverse("sucursales:seleccionar_sucursal"))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.context["empresa_activa"], self.norte)
+        self.assertFalse(respuesta.context["puede_cambiar_empresa"])
+        self.assertContains(respuesta, "Empresa Norte")
+        self.assertNotContains(respuesta, 'id="selector-empresa"')
+        self.assertNotContains(respuesta, "Seleccionar empresa")
+
+    def test_usuario_con_varias_empresas_si_ve_selector(self):
+        self.client.force_login(self.propietario)
+        respuesta = self.client.get(reverse("sucursales:empresas"))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIsNone(respuesta.context["empresa_activa"])
+        self.assertTrue(respuesta.context["puede_cambiar_empresa"])
+        self.assertContains(respuesta, 'id="selector-empresa"')
+        self.assertContains(respuesta, "Seleccionar empresa")
+
+    def test_usuario_con_una_empresa_y_sucursal_sin_empresa_si_puede_elegir(self):
+        sucursal_huerfana = Sucursal.objects.create(nombre="Sucursal Libre", empresa=None)
+        sucursal_huerfana.usuarios.add(self.operador)
+        self.client.force_login(self.operador)
+
+        respuesta = self.client.get(reverse("sucursales:seleccionar_sucursal"))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertIsNone(respuesta.context["empresa_activa"])
+        self.assertTrue(respuesta.context["puede_cambiar_empresa"])
+        self.assertContains(respuesta, 'id="selector-empresa"')
+        self.assertContains(respuesta, "Empresa Norte")
+        self.assertContains(respuesta, "Sucursales sin empresa")
+
 
 class AdministracionEstructuraTests(TestCase):
     @classmethod

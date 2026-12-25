@@ -1,4 +1,8 @@
-from apps.sucursales.acceso import EMPRESA_ACTIVA, sucursales_en_contexto
+from apps.sucursales.acceso import (
+    EMPRESA_ACTIVA,
+    sucursales_en_contexto,
+    sucursales_operativas,
+)
 from apps.compras.models import Proveedor
 from django.shortcuts import redirect
 from django.core.exceptions import PermissionDenied
@@ -140,7 +144,7 @@ class SucursalActivaMixin:
             return None
 
         sucursales_permitidas = (
-            self.get_sucursales_usuario()
+            sucursales_operativas(self.get_sucursales_usuario())
         )
 
         sucursal = (
