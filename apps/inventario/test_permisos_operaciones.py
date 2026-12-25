@@ -13,7 +13,7 @@ from apps.usuarios.models import EmpresaUsuario
 
 from .models import (
     InventarioInicialAutorizado, InventarioInicialDetalle, MovimientoInventario,
-    Producto, VarianteProducto,
+    Producto, Receta, VarianteProducto,
 )
 from .services import realizar_recuento, registrar_entrada_inventario
 
@@ -62,6 +62,21 @@ class PermisosOperacionesInventarioTests(TestCase):
         sesion["empresa_activa_id"] = empresa.pk
         sesion["sucursal_activa_id"] = sucursal.pk
         sesion.save()
+
+    def test_preparacion_respeta_empresa_de_sucursal_activa(self):
+        receta = Receta.objects.create(
+            variante_vendida=self.variante, momento_consumo=Receta.MomentoConsumo.PREPARACION,
+        )
+        url = reverse("inventario:preparacion_create", args=[self.variante.pk])
+        self.entrar(self.vendedor, self.sucursal, self.empresa)
+        respuesta = self.client.get(url)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.context["receta"], receta)
+
+        self.entrar(self.vendedor, self.sucursal_otra_empresa, self.otra_empresa)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.post(url, {"cantidad": 1}).status_code, 404)
+        self.assertFalse(MovimientoInventario.objects.exists())
 
     def test_recepcion_en_vista_y_servicio_respeta_modulo_y_sucursal(self):
         url = reverse("inventario:recepcion_create", args=[self.variante.pk])

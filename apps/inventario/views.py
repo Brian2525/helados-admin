@@ -957,6 +957,7 @@ class PreparacionCreateView(
             producto__activo=True,
             receta__activa=True,
             receta__momento_consumo=(Receta.MomentoConsumo.PREPARACION),
+            **filtro_empresa,
         )
 
     def get_context_data(self, **kwargs):
@@ -973,7 +974,6 @@ class PreparacionCreateView(
             variante_vendida=variante,
             activa=True,
             momento_consumo=(Receta.MomentoConsumo.PREPARACION),
-            **filtro_empresa,
         )
 
         context["variante"] = variante
