@@ -63,6 +63,43 @@ vm.runInNewContext(script, {document: {querySelectorAll: () => [form]}, navigato
     await formSinRequestSubmit.handler({preventDefault() {}});
     assert.equal(formSinRequestSubmit.enviado, true);
     assert.deepEqual(ventas.map(v => v.uuid), ["A", "B"]);
+    const cacheDelWorker = new Set(["pos-offline-5-shell"]);
+    const formSinCacheApi = {dataset: {}, addEventListener(_tipo, handler) { this.handler = handler; },
+        requestSubmit() { this.enviado = true; }};
+    class CanalPrueba {
+        constructor() {
+            this.port1 = {onmessage: null, close() {}};
+            this.port2 = {respuesta: this.port1, close() {}};
+        }
+    }
+    const navegadorConWorker = {onLine: true, serviceWorker: {getRegistration: async () => ({
+        active: {postMessage(_mensaje, puertos) {
+            cacheDelWorker.clear();
+            queueMicrotask(() => puertos[0].respuesta.onmessage({data: {ok: true}}));
+        }},
+    })}};
+    vm.runInNewContext(script.replace("{% url 'ventas:pos_nueva_venta' %}", "/ventas/pos/"),
+        {document: {querySelectorAll: () => [formSinCacheApi]}, navigator: navegadorConWorker,
+            indexedDB, MessageChannel: CanalPrueba, setTimeout, clearTimeout,
+            alert: texto => avisos.push(texto), confirm: () => true});
+    await formSinCacheApi.handler({preventDefault() {}});
+    assert.equal(formSinCacheApi.enviado, true);
+    assert.equal(cacheDelWorker.size, 0);
+    assert.deepEqual(ventas.map(v => v.uuid), ["A", "B"]);
+    const formConWorkerFallido = {dataset: {}, addEventListener(_tipo, handler) { this.handler = handler; },
+        requestSubmit() { this.enviado = true; }};
+    const navegadorConWorkerFallido = {onLine: true, serviceWorker: {getRegistration: async () => ({
+        active: {postMessage(_mensaje, puertos) {
+            queueMicrotask(() => puertos[0].respuesta.onmessage({data: {ok: false}}));
+        }},
+    })}};
+    vm.runInNewContext(script.replace("{% url 'ventas:pos_nueva_venta' %}", "/ventas/pos/"),
+        {document: {querySelectorAll: () => [formConWorkerFallido]}, navigator: navegadorConWorkerFallido,
+            indexedDB, MessageChannel: CanalPrueba, setTimeout, clearTimeout,
+            alert: texto => avisos.push(texto), confirm: () => true});
+    await formConWorkerFallido.handler({preventDefault() {}});
+    assert.equal(formConWorkerFallido.enviado, undefined);
+    assert.match(avisos.at(-1), /cache\/Error/);
     const formConError = {dataset: {}, addEventListener(_tipo, handler) { this.handler = handler; },
         requestSubmit() { this.enviado = true; }};
     const indexedDBConError = {open() {
@@ -76,5 +113,5 @@ vm.runInNewContext(script, {document: {querySelectorAll: () => [form]}, navigato
     await formConError.handler({preventDefault() {}});
     assert.equal(formConError.enviado, undefined);
     assert.match(avisos.at(-1), /almacenamiento\/VersionError/);
-    console.log("Salida POS y diagnóstico seguro: 10 casos correctos");
+    console.log("Salida POS, caché del Worker y diagnóstico: 15 casos correctos");
 })().catch(error => { console.error(error); process.exitCode = 1; });

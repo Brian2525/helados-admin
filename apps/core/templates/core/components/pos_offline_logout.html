@@ -42,8 +42,31 @@ document.querySelectorAll('form[action="{% url 'logout' %}"]').forEach(form => {
             });
             db.close();
             etapa = "cache";
-            for (const name of await caches.keys()) {
-                if (name.startsWith("pos-offline-")) await caches.delete(name);
+            if (typeof caches !== "undefined") {
+                for (const name of await caches.keys()) {
+                    if (name.startsWith("pos-offline-")) await caches.delete(name);
+                }
+            } else if (navigator.serviceWorker?.getRegistration) {
+                const registro = await navigator.serviceWorker.getRegistration("{% url 'ventas:pos_nueva_venta' %}");
+                if (registro?.active) {
+                    await new Promise((resolve, reject) => {
+                        const canal = new MessageChannel();
+                        const limite = setTimeout(() => {
+                            canal.port1.close();
+                            canal.port2.close();
+                            reject(new Error("Sin respuesta del Service Worker"));
+                        }, 5000);
+                        canal.port1.onmessage = event => {
+                            clearTimeout(limite);
+                            canal.port1.close();
+                            canal.port2.close();
+                            if (event.data?.ok) resolve();
+                            else reject(new Error("No se limpió la caché"));
+                        };
+                        try { registro.active.postMessage({type: "logout"}, [canal.port2]); }
+                        catch (error) { clearTimeout(limite); reject(error); }
+                    });
+                }
             }
             etapa = "envio";
             form.dataset.offlineLogoutReady = "1";
