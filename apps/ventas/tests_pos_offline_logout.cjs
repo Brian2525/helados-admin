@@ -52,5 +52,16 @@ vm.runInNewContext(script, {document: {querySelectorAll: () => [form]}, navigato
     assert.equal(catalogos.length, 0);
     assert.equal(cache.size, 0);
     assert.deepEqual(ventas.map(v => v.uuid), ["A", "B"]);
-    console.log("Salida POS y pendientes conservadas: 6 casos correctos");
+    const formSinRequestSubmit = {
+        dataset: {},
+        addEventListener(_tipo, handler) { this.handler = handler; },
+        submit() { this.enviado = true; },
+    };
+    vm.runInNewContext(script, {document: {querySelectorAll: () => [formSinRequestSubmit]}, navigator,
+        indexedDB, caches: {keys: async () => [], delete: async () => true},
+        alert: texto => avisos.push(texto), confirm: () => true});
+    await formSinRequestSubmit.handler({preventDefault() {}});
+    assert.equal(formSinRequestSubmit.enviado, true);
+    assert.deepEqual(ventas.map(v => v.uuid), ["A", "B"]);
+    console.log("Salida POS y pendientes conservadas: 8 casos correctos");
 })().catch(error => { console.error(error); process.exitCode = 1; });

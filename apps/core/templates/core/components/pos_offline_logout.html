@@ -42,7 +42,8 @@ document.querySelectorAll('form[action="{% url 'logout' %}"]').forEach(form => {
                 if (name.startsWith("pos-offline-")) await caches.delete(name);
             }
             form.dataset.offlineLogoutReady = "1";
-            form.requestSubmit();
+            if (typeof form.requestSubmit === "function") form.requestSubmit();
+            else form.submit();
         } catch (_) {
             alert("No se pudo proteger la caché local. Reintenta el cierre de sesión con internet.");
         }
