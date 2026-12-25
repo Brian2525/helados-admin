@@ -472,6 +472,10 @@ class POSCobroIdempotenciaTests(TestCase):
         self.assertEqual(resp2.status_code, 200)
         self.assertEqual(resp1.json()["venta_id"], resp2.json()["venta_id"])
         self.assertEqual(Venta.objects.count(), 1)
+        existencias = existencias_actuales_por_variante(self.datos["sucursal"])
+        self.assertEqual(
+            existencias[self.datos["variante"].pk]["consumo_teorico"], Decimal("1.00")
+        )
 
         # No se puede recuperar una venta offline mediante el endpoint de cobro online
         resp_online = self.client.post(

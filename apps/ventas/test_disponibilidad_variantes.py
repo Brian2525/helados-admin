@@ -418,6 +418,37 @@ class DisponibilidadVariantesSucursalTests(TestCase):
         self.assertEqual(venta.total, Decimal("44.00"))
         self.assertEqual(venta.detalles.get().variante_id, self.chocolate.pk)
 
+    def test_sincronizacion_rechaza_variante_ajena_y_no_revela_uuid_de_otra_empresa(self):
+        producto_b = Producto.objects.create(nombre="Producto B", empresa=self.empresa_b)
+        variante_b = VarianteProducto.objects.create(
+            producto=producto_b, nombre="Variante B", precio_venta=Decimal("20.00")
+        )
+        datos = {
+            "uuid": str(uuid4()), "usuario_id": self.operador_a.pk,
+            "sucursal_id": self.sucursal_a1.pk,
+            "fecha_hora": (timezone.now() - timedelta(minutes=10)).isoformat(),
+            "items": [{"variante_id": variante_b.pk, "cantidad": "1", "modificadores_ids": []}],
+            "subtotal": "20.00", "descuento": "0.00", "total": "20.00",
+            "metodo_pago": "efectivo", "monto_recibido": "20.00",
+        }
+        self._iniciar_sesion(self.operador_a, empresa=self.empresa_a, sucursal=self.sucursal_a1)
+        respuesta = self.client.post(self.url_sync, data=json.dumps(datos), content_type="application/json")
+        self.assertEqual(respuesta.status_code, 400)
+        self.assertFalse(Venta.objects.filter(offline_uuid=datos["uuid"]).exists())
+
+        datos["items"][0]["variante_id"] = self.vainilla.pk
+        respuesta = self.client.post(self.url_sync, data=json.dumps(datos), content_type="application/json")
+        self.assertEqual(respuesta.status_code, 200)
+
+        self._iniciar_sesion(self.admin_b, empresa=self.empresa_b, sucursal=self.sucursal_b1)
+        datos["usuario_id"] = self.admin_b.pk
+        datos["sucursal_id"] = self.sucursal_b1.pk
+        datos["items"][0]["variante_id"] = variante_b.pk
+        respuesta = self.client.post(self.url_sync, data=json.dumps(datos), content_type="application/json")
+        self.assertEqual(respuesta.status_code, 409)
+        self.assertNotIn("venta_id", respuesta.json())
+        self.assertEqual(Venta.objects.filter(offline_uuid=datos["uuid"]).count(), 1)
+
     def test_permisos_administrativos_y_aislamiento_entre_empresas(self):
         # Anónimo redirige a login
         self.assertEqual(self.client.get(self.url_admin).status_code, 302)

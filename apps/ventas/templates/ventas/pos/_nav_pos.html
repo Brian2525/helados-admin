@@ -1,4 +1,5 @@
 <nav
+    id="pos-navegacion"
     class="
         fixed
         bottom-0
@@ -161,3 +162,14 @@
     </div>
 
 </nav>
+<script>
+document.querySelectorAll('#pos-navegacion a').forEach(enlace => {
+    enlace.addEventListener('click', evento => {
+        if (navigator.onLine) return;
+        evento.preventDefault();
+        if (new URL(enlace.href).pathname !== location.pathname) {
+            alert('Sin conexión no puedes abrir otras secciones ni cambiar de cuenta. Tus ventas pendientes se conservan.');
+        }
+    });
+});
+</script>
