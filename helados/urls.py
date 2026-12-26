@@ -16,6 +16,7 @@ Including another URLconf
 """
 from django.contrib import admin
 from django.urls import path, include
+from apps.core.agente.views import ChatView
 from apps.core.views import inicio, capacitacion
 from django.conf import settings
 
@@ -25,6 +26,7 @@ from django.conf.urls.static import static
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('agente/', ChatView.as_view(), name='agente'),
     path('dashboard/', include('apps.dashboard.urls')),
     path('', inicio, name='inicio'),
     path('capacitacion/', capacitacion, name='capacitacion'),

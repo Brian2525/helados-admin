@@ -1,3 +1,4 @@
+import uuid
 from django.db import models
 import os
 from pathlib import Path
@@ -42,4 +43,24 @@ class GuiaCapacitacion(models.Model):
     def __str__(self):
         return self.get_tema_display()
 
-# Create your models here.
+
+
+class OperacionAgente(models.Model):
+    class Estado(models.TextChoices):
+        INICIADA = "iniciada"
+        PENDIENTE = "pendiente"
+        EJECUTANDO = "ejecutando"
+        COMPLETADA = "completada"
+        ERROR = "error"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    empresa = models.ForeignKey("sucursales.Empresa", on_delete=models.PROTECT)
+    sucursal = models.ForeignKey("sucursales.Sucursal", on_delete=models.PROTECT)
+    creada = models.DateTimeField(auto_now_add=True)
+    confirmada = models.DateTimeField(null=True)
+    estado = models.CharField(max_length=16, choices=Estado, default=Estado.INICIADA)
+    huella = models.CharField(max_length=64)
+    herramienta = models.CharField(max_length=80, blank=True)
+    argumentos = models.JSONField(default=dict)
+    respuesta = models.TextField(blank=True)
