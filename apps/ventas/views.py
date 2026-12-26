@@ -70,6 +70,7 @@ from .services import reporte_ventas_periodo, resumen_ventas_dia, generar_venta_
 
 
 from apps.inventario.services_modificadores import (
+    obtener_modificadores_disponibles_por_variantes,
     validar_modificadores,
 )
 
@@ -629,20 +630,37 @@ class POSCalculoMixin:
         )
 
         # ==========================================
-        # LEER PRODUCTOS
+        # LEER PRODUCTOS (CARGA EN LOTE SIN N+1)
         # ==========================================
 
-        for item in pos_data.get("items", []):
-
-            variante = get_object_or_404(
-                VarianteProducto.objects.select_related(
-                    "producto"
-                ),
-                pk=item["variante_id"],
+        items_entrada = pos_data.get("items", [])
+        variante_ids = {
+            item["variante_id"]
+            for item in items_entrada
+            if isinstance(item, dict) and item.get("variante_id") is not None
+        }
+        variantes_por_id = {
+            variante.pk: variante
+            for variante in VarianteProducto.objects.select_related(
+                "producto"
+            ).filter(
+                pk__in=variante_ids,
                 activo=True,
                 producto__activo=True,
                 producto__tipo__in=["terminado", "ambos"],
             )
+        }
+        modificadores_por_variante = (
+            obtener_modificadores_disponibles_por_variantes(
+                variantes_por_id.keys()
+            )
+        )
+
+        for item in items_entrada:
+
+            variante = variantes_por_id.get(item["variante_id"])
+            if variante is None:
+                raise Http404("Variante no disponible.")
 
             if validar_disponibilidad_sucursal and variante.id in deshabilitadas_ids:
                 raise ValidationError(
@@ -683,6 +701,7 @@ class POSCalculoMixin:
             configuraciones = validar_modificadores(
                 variante.id,
                 modificadores_ids,
+                disponibles=modificadores_por_variante.get(variante.id, []),
             )
 
             # ==========================================

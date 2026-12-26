@@ -289,3 +289,46 @@ class ExistenciasCatalogoPOSTests(TestCase):
         self.assertRedirects(self.client.post(self.url, datos), cobro, fetch_redirect_response=False)
         self.assertEqual(self.client.post(cobro, {"forma_pago": "tarjeta"}).status_code, 302)
         self.assertEqual(self.client.get(self.url).context["catalogo_pos"][producto_id]["existencia"], "7 pzas")
+
+    def test_pos_calculo_servidor_es_constante_en_queries_sin_n_mas_1(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.activar(self.centro)
+        grupo = GrupoModificador.objects.create(nombre="Salsas", minimo_selecciones=0, maximo_selecciones=2)
+        m1 = Modificador.objects.create(grupo=grupo, nombre="Cajeta")
+        m2 = Modificador.objects.create(grupo=grupo, nombre="Lechera")
+        variantes = []
+        for idx in range(12):
+            p = Producto.objects.create(nombre=f"Vaso {idx}", controlar_inventario=False)
+            v = VarianteProducto.objects.create(producto=p, nombre="Chico", precio_venta=Decimal("25.00"))
+            VarianteModificador.objects.create(variante=v, modificador=m1, precio_extra=Decimal("3.00"))
+            VarianteModificador.objects.create(variante=v, modificador=m2, precio_extra=Decimal("4.00"))
+            variantes.append(v)
+
+        items_1 = [{"variante_id": variantes[0].pk, "cantidad": "2", "modificadores_ids": [m1.pk]}]
+        items_12 = [
+            {"variante_id": v.pk, "cantidad": "1", "modificadores_ids": [m1.pk, m2.pk]}
+            for v in variantes
+        ]
+
+        with CaptureQueriesContext(connection) as ctx_1:
+            r1 = self.client.post(self.url, {"accion": "calcular", "items_json": json.dumps(items_1)})
+        with CaptureQueriesContext(connection) as ctx_12:
+            r12 = self.client.post(self.url, {"accion": "calcular", "items_json": json.dumps(items_12)})
+
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r12.status_code, 200)
+        self.assertEqual(r1.json()["total"], "56.00")
+        self.assertEqual(r12.json()["total"], "384.00")
+        # Sin N+1: 12 líneas con 2 modificadores cada una ejecutan el mismo número de queries que 1 línea.
+        self.assertEqual(len(ctx_1), len(ctx_12))
+
+    def test_pos_carga_catalogo_inmediato_y_reutiliza_calculo_local(self):
+        self.activar(self.centro)
+        respuesta = self.client.get(self.url)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, "let catalogoDisponible = catalogoInicialValido;")
+        self.assertContains(respuesta, "function actualizarCalculoCarrito()")
+        self.assertContains(respuesta, "const nodosCarrito = new Map();")
+        self.assertNotContains(respuesta, "let catalogoDisponible = false;")

@@ -24,6 +24,8 @@ def obtener_modificadores_disponibles(variante_id):
             )
         )
         .select_related(
+            "variante",
+            "variante__producto",
             "modificador",
             "modificador__grupo",
             "modificador__insumo",
@@ -36,9 +38,51 @@ def obtener_modificadores_disponibles(variante_id):
     )
 
 
+def obtener_modificadores_disponibles_por_variantes(variante_ids):
+
+    ids = list(variante_ids)
+    if not ids:
+        return {}
+
+    agrupados = defaultdict(list)
+    qs = (
+        VarianteModificador.objects.filter(
+            variante_id__in=ids,
+            variante__activo=True,
+            variante__producto__activo=True,
+            activo=True,
+            modificador__activo=True,
+            modificador__grupo__activo=True,
+        )
+        .filter(
+            Q(modificador__insumo__isnull=True)
+            | Q(
+                modificador__insumo__activo=True,
+                modificador__insumo__producto__activo=True,
+            )
+        )
+        .select_related(
+            "variante",
+            "variante__producto",
+            "modificador",
+            "modificador__grupo",
+            "modificador__insumo",
+            "modificador__insumo__producto",
+        )
+        .order_by(
+            "variante_id",
+            "modificador__grupo__nombre",
+            "modificador__nombre",
+        )
+    )
+    for config in qs:
+        agrupados[config.variante_id].append(config)
+    return agrupados
 
 
-def validar_modificadores(variante_id, modificadores_ids):
+
+
+def validar_modificadores(variante_id, modificadores_ids, disponibles=None):
 
     if not isinstance(modificadores_ids, (list, tuple)):
         raise ValidationError(
@@ -60,9 +104,10 @@ def validar_modificadores(variante_id, modificadores_ids):
             "No puedes seleccionar el mismo modificador dos veces."
         )
 
-    disponibles = list(
-        obtener_modificadores_disponibles(variante_id)
-    )
+    if disponibles is None:
+        disponibles = list(
+            obtener_modificadores_disponibles(variante_id)
+        )
 
     disponibles_por_id = {
         config.modificador_id: config
@@ -111,8 +156,12 @@ def validar_modificadores(variante_id, modificadores_ids):
 
         selecciones_por_grupo[grupo_id] += 1
 
-        # Validar también la configuración del insumo.
-        config.full_clean()
+        # Validar reglas de negocio e insumo en memoria sin consultas N+1.
+        if config.cantidad < 0 or config.precio_extra < 0:
+            raise ValidationError(
+                "La configuración del modificador no es válida."
+            )
+        config.clean()
 
     # ==========================================
     # VALIDAR MÍNIMOS Y MÁXIMOS
