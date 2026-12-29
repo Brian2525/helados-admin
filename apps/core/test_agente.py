@@ -14,6 +14,7 @@ from openai import OpenAIError
 from apps.core.agente.herramientas import ConsultaExistencias, HERRAMIENTAS, Herramienta
 from apps.core.agente.services import proponer
 from apps.core.models import OperacionAgente
+from apps.gastos.models import CategoriaGasto, Gasto
 from apps.inventario.models import (
     InventarioInicialAutorizado, InventarioInicialDetalle, MovimientoInventario,
     Producto, VarianteProducto,
@@ -264,6 +265,215 @@ class AgenteTests(TestCase):
         self.assertNotContains(respuesta, "Confirmar operación")
         self.assertFalse(Producto.objects.filter(nombre="Paleta").exists())
         self.proponer.assert_not_called()
+
+    def test_registrar_gasto_confirmacion_e_idempotencia(self):
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        categoria = CategoriaGasto.objects.create(nombre="Servicios", empresa=self.empresa)
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_gasto",
+            arguments='{"categoria":"servicios","descripcion":"Pago de luz","monto":"450.50","fecha":"2026-12-28"}',
+        )
+        propuesta = self.enviar(mensaje="Registra un gasto de 450.50 en servicios por pago de luz el 2026-12-28")
+        self.assertContains(propuesta, "Resumen — Revisa antes de confirmar")
+        self.assertContains(propuesta, "Servicios")
+        self.assertContains(propuesta, "Pago de luz")
+        self.assertContains(propuesta, "$450.50")
+        self.assertContains(propuesta, "Volver al chat")
+        self.assertFalse(Gasto.objects.exists())
+        token = propuesta.context["confirmacion"]
+        for _ in range(2):
+            confirmada = self.enviar(token=token)
+            self.assertContains(confirmada, "Gasto registrado")
+        gasto = Gasto.objects.get()
+        self.assertEqual(gasto.sucursal, self.local)
+        self.assertEqual(gasto.categoria, categoria)
+        self.assertEqual(gasto.descripcion, "Pago de luz")
+        self.assertEqual(gasto.monto, Decimal("450.50"))
+        self.assertEqual(gasto.usuario, self.usuario)
+        self.assertEqual(gasto.estado, Gasto.Estado.REGISTRADO)
+        self.assertNotIn("agente_referencia", self.client.session)
+
+    def test_registrar_gasto_usa_fecha_hoy_y_permite_cancelar(self):
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        CategoriaGasto.objects.create(nombre="Hielo", empresa=self.empresa)
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_gasto",
+            arguments='{"categoria":"Hielo","descripcion":"Bolsa de hielo","monto":"35.00"}',
+        )
+        propuesta = self.enviar(mensaje="Registra gasto de 35 en hielo, bolsa de hielo")
+        self.assertContains(propuesta, timezone.localdate().isoformat())
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        self.assertFalse(Gasto.objects.exists())
+
+    def test_registrar_gasto_pide_datos_faltantes_y_rechaza_monto_invalido(self):
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        CategoriaGasto.objects.create(nombre="Limpieza", empresa=self.empresa)
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_gasto",
+            arguments='{"categoria":"Limpieza","descripcion":"Cloro"}',
+        )
+        self.assertContains(self.enviar(mensaje="Registra gasto de limpieza cloro"), "Faltan datos: monto")
+        self.token = self.client.get(self.url).context["token"]
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_gasto",
+            arguments='{"categoria":"Limpieza","descripcion":"Cloro","monto":"0"}',
+        )
+        self.assertContains(self.enviar(mensaje="Registra gasto de 0 en limpieza cloro"), "Datos inválidos")
+        self.token = self.client.get(self.url).context["token"]
+        self.proponer.return_value = SimpleNamespace(name="listar_categorias_gasto", arguments="{}")
+        self.assertContains(
+            self.enviar(mensaje="Registra un gasto en limpieza por cloro"),
+            "Faltan datos para registrar el gasto",
+        )
+        self.assertFalse(Gasto.objects.exists())
+
+    def test_registrar_gasto_exige_finanzas_con_mensaje_claro(self):
+        respuesta = self.enviar(mensaje="Registra un gasto de 100 en hielo")
+        self.assertContains(respuesta, "No tienes permiso para registrar gastos")
+        self.assertContains(respuesta, "Finanzas")
+        self.assertNotContains(respuesta, "Confirmar operación")
+        self.assertFalse(Gasto.objects.exists())
+
+
+    def test_usuario_solo_finanzas_puede_listar_categorias_y_registrar_gasto(self):
+        self.usuario.perfil.inventario = False
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        CategoriaGasto.objects.create(nombre="Gas", empresa=self.empresa)
+        CategoriaGasto.objects.create(nombre="Externa", empresa=self.otro.empresa)
+        self.token = self.client.get(self.url).context["token"]
+        self.proponer.return_value = SimpleNamespace(name="listar_categorias_gasto", arguments="{}")
+        respuesta = self.enviar(mensaje="¿Qué categorías de gasto tengo?")
+        self.assertContains(respuesta, "Gas")
+        self.assertNotContains(respuesta, "Externa")
+
+    def test_registrar_gasto_no_usa_categoria_de_otra_empresa_ni_inactiva(self):
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        CategoriaGasto.objects.create(nombre="Externa", empresa=self.otro.empresa)
+        CategoriaGasto.objects.create(nombre="Vieja", empresa=self.empresa, activa=False)
+        for cat in ("Externa", "Vieja"):
+            self.token = self.client.get(self.url).context["token"]
+            self.proponer.return_value = SimpleNamespace(
+                name="registrar_gasto",
+                arguments=json.dumps({"categoria": cat, "descripcion": "Prueba", "monto": "20.00"}),
+            )
+            respuesta = self.enviar(mensaje=f"Registra gasto de 20 en {cat}")
+            self.assertContains(respuesta, "No encontré esa categoría de gasto")
+            self.assertNotIn("confirmacion", respuesta.context)
+        self.assertFalse(Gasto.objects.exists())
+
+    def test_registrar_gastos_lote_con_correccion_y_aprendizaje(self):
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        insumos = CategoriaGasto.objects.create(nombre="Insumos", empresa=self.empresa)
+        eventos = CategoriaGasto.objects.create(nombre="Eventos", empresa=self.empresa)
+        # Categoría y gasto de otra empresa no deben filtrarse a ejemplos.
+        otra_cat = CategoriaGasto.objects.create(nombre="Ajena", empresa=self.otro.empresa)
+        Gasto.objects.create(
+            sucursal=self.otro, categoria=otra_cat, descripcion="Secreto",
+            monto=Decimal("99.00"), usuario=self.usuario,
+        )
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_gastos_lote",
+            arguments=json.dumps({"gastos": [
+                {"categoria": "Insumos", "descripcion": "Comida cena navideña", "monto": "2000.00"},
+                {"categoria": "Insumos", "descripcion": "Compra de barquillos", "monto": "7000.00"},
+                {"categoria": "Insumos", "descripcion": "Compra de galletas vainilla", "monto": "2350.00"},
+            ]}),
+        )
+        propuesta = self.enviar(
+            mensaje=(
+                "Comida cena navideña - 2000\n"
+                "Compra de barquillos - 7000\n"
+                "Compra de galletas vainilla - 2350"
+            )
+        )
+        self.proponer.assert_called_once()
+        self.assertContains(propuesta, "Resumen del lote")
+        self.assertContains(propuesta, "$11350.00")
+        self.assertContains(propuesta, 'name="categoria_0"')
+        self.assertContains(propuesta, "Volver al chat")
+        self.assertFalse(Gasto.objects.filter(sucursal=self.local).exists())
+
+        # Corregir la categoría del primer gasto y confirmar dos veces (idempotencia)
+        token = propuesta.context["confirmacion"]
+        for _ in range(2):
+            confirmada = self.enviar(token=token, categoria_0=str(eventos.pk))
+            self.assertContains(confirmada, "Se registraron 3 gastos")
+        self.assertEqual(Gasto.objects.filter(sucursal=self.local).count(), 3)
+        cena = Gasto.objects.get(sucursal=self.local, descripcion="Comida cena navideña")
+        self.assertEqual(cena.categoria, eventos)
+        barquillos = Gasto.objects.get(sucursal=self.local, descripcion="Compra de barquillos")
+        self.assertEqual(barquillos.categoria, insumos)
+
+        # El aprendizaje usa ejemplos recientes de la empresa activa sin filtrar otra empresa
+        from apps.core.agente.herramientas import contexto_gastos_para_llm
+        contexto = contexto_gastos_para_llm(self.local)
+        self.assertIn({"concepto": "Comida cena navideña", "categoria": "Eventos"}, contexto["ejemplos_recientes_empresa"])
+        self.assertNotIn("Ajena", contexto["categorias_disponibles"])
+        self.assertFalse(
+            any(e["concepto"] == "Secreto" for e in contexto["ejemplos_recientes_empresa"])
+        )
+
+    def test_registrar_gastos_lote_rechaza_categoria_de_otra_empresa_al_confirmar(self):
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        CategoriaGasto.objects.create(nombre="Insumos", empresa=self.empresa)
+        otra_cat = CategoriaGasto.objects.create(nombre="Ajena", empresa=self.otro.empresa)
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_gastos_lote",
+            arguments=json.dumps({"gastos": [
+                {"categoria": "Insumos", "descripcion": "Barquillos", "monto": "500.00"},
+                {"categoria": "Insumos", "descripcion": "Galletas", "monto": "300.00"},
+            ]}),
+        )
+        propuesta = self.enviar(mensaje="Barquillos - 500\nGalletas - 300")
+        respuesta = self.enviar(token=propuesta.context["confirmacion"], categoria_0=str(otra_cat.pk))
+        self.assertContains(respuesta, "no está disponible en esta sucursal")
+        self.assertFalse(Gasto.objects.filter(sucursal=self.local).exists())
+
+    def test_varios_montos_en_una_linea_limita_a_registrar_gastos_lote(self):
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        CategoriaGasto.objects.create(nombre="Insumos", empresa=self.empresa)
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_gastos_lote",
+            arguments=json.dumps({"gastos": [
+                {"categoria": "Insumos", "descripcion": "Galletas de vainilla", "monto": "2600.00"},
+                {"categoria": "Insumos", "descripcion": "Toppings variados", "monto": "1400.00"},
+                {"categoria": "Insumos", "descripcion": "Hersheys de fresa", "monto": "2000.00"},
+            ]}),
+        )
+        propuesta = self.enviar(
+            mensaje="Galletas de vainilla $2600, Compra de toppings variados $1400 hersheys de fresa $2000"
+        )
+        herramientas_enviadas = self.proponer.call_args.args[1]
+        self.assertEqual(list(herramientas_enviadas.keys()), ["registrar_gastos_lote"])
+        self.assertContains(propuesta, "$6000.00")
+
+    def test_modo_gastos_solo_envia_herramientas_de_gastos(self):
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        CategoriaGasto.objects.create(nombre="Insumos", empresa=self.empresa)
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_gastos_lote",
+            arguments=json.dumps({"gastos": [
+                {"categoria": "Insumos", "descripcion": "Barquillos", "monto": "7000.00"},
+                {"categoria": "Insumos", "descripcion": "Galletas", "monto": "2350.00"},
+            ]}),
+        )
+        propuesta = self.enviar(modo="gastos", mensaje="Barquillos 7000\nGalletas 2350")
+        herramientas_enviadas = self.proponer.call_args.args[1]
+        self.assertEqual(
+            set(herramientas_enviadas.keys()),
+            {"registrar_gastos_lote", "registrar_gasto", "listar_categorias_gasto"},
+        )
+        self.assertNotIn("listar_productos", herramientas_enviadas)
+        self.assertContains(propuesta, "$9350.00")
 
     def test_crear_producto_pide_precio_faltante(self):
         self.usuario.perfil.administracion = True

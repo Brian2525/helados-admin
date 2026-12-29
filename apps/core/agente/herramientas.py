@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from typing import Callable, Literal
 
@@ -8,9 +9,11 @@ from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field
 
 from apps.core.permissions import tiene_permiso_operacion
+from apps.gastos.categorias import categorias_para_sucursales
+from apps.gastos.models import CategoriaGasto, Gasto
 from apps.inventario.models import InventarioInicialAutorizado, Producto, VarianteProducto
 from apps.inventario.services import existencias_actuales_por_variante, registrar_entrada_inventario
-from apps.sucursales.models import Empresa
+from apps.sucursales.models import Empresa, Sucursal
 
 
 class ConsultaExistencias(BaseModel):
@@ -41,6 +44,26 @@ class AltaProducto(BaseModel):
     unidad: Literal["unidad", "g", "ml", "kg", "l"] = Field(description="Unidad de inventario")
     cantidad: Decimal = Field(gt=0, max_digits=12, decimal_places=4, allow_inf_nan=False)
     precio_venta: Decimal = Field(gt=0, max_digits=12, decimal_places=2, allow_inf_nan=False)
+
+
+class RegistroGasto(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    categoria: str = Field(min_length=1, max_length=100, description="Nombre de la categoría de gasto")
+    descripcion: str = Field(min_length=1, max_length=255, description="Concepto o descripción del gasto")
+    monto: Decimal = Field(gt=0, max_digits=12, decimal_places=2, allow_inf_nan=False)
+    fecha: date | None = Field(default=None, description="Fecha del gasto en formato YYYY-MM-DD")
+
+
+class RegistroGastosLote(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    gastos: list[RegistroGasto] = Field(
+        min_length=1, max_length=25,
+        description="Lista de gastos a registrar en una sola operación (1 a 25 elementos).",
+    )
+
+
+class ConsultaCategoriasGasto(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
 
 
 def filtro_nombre(termino, campos):
@@ -216,6 +239,160 @@ def listar_variantes(usuario, sucursal, datos):
     return f"Variantes disponibles — {sucursal.nombre}\n" + "\n".join(str(variante) for variante in coincidencias)
 
 
+def categorias_gasto_disponibles(sucursal):
+    return (
+        categorias_para_sucursales(Sucursal.objects.filter(pk=sucursal.pk))
+        .filter(activa=True)
+        .select_related("empresa")
+    )
+
+
+def resolver_categoria_gasto(sucursal, nombre):
+    qs = categorias_gasto_disponibles(sucursal)
+    exactas = list(qs.filter(nombre__iexact=nombre)[:3])
+    if len(exactas) == 1:
+        return exactas[0]
+    if len(exactas) > 1:
+        empresa = [c for c in exactas if c.empresa_id == sucursal.empresa_id]
+        if len(empresa) == 1:
+            return empresa[0]
+        raise DjangoValidationError(
+            "Hay varias categorías con ese nombre. Especifica una distinta."
+        )
+    parciales = list(qs.filter(filtro_nombre(nombre, ("nombre",))).distinct()[:4])
+    if len(parciales) == 1:
+        return parciales[0]
+    if len(parciales) > 1:
+        opciones = ", ".join(c.nombre for c in parciales)
+        raise DjangoValidationError(
+            f"Encontré varias categorías parecidas: {opciones}. Indica cuál usar."
+        )
+    disponibles = list(qs.values_list("nombre", flat=True)[:10])
+    if disponibles:
+        raise DjangoValidationError(
+            "No encontré esa categoría de gasto. Disponibles: " + ", ".join(disponibles) + "."
+        )
+    raise DjangoValidationError("No hay categorías de gasto activas para esta sucursal.")
+
+
+def ejemplos_gastos_empresa(sucursal, limite=25):
+    filas = (
+        Gasto.objects.filter(
+            sucursal__empresa_id=sucursal.empresa_id,
+            estado=Gasto.Estado.REGISTRADO,
+            categoria__activa=True,
+        )
+        .exclude(descripcion__isnull=True)
+        .exclude(descripcion="")
+        .order_by("-created_at", "-id")
+        .values_list("descripcion", "categoria__nombre")[:80]
+    )
+    vistos = set()
+    ejemplos = []
+    for concepto, categoria in filas:
+        clave = concepto.strip().casefold()
+        if not clave or clave in vistos:
+            continue
+        vistos.add(clave)
+        ejemplos.append({"concepto": concepto.strip(), "categoria": categoria})
+        if len(ejemplos) >= limite:
+            break
+    return ejemplos
+
+
+def contexto_gastos_para_llm(sucursal):
+    categorias = list(
+        categorias_gasto_disponibles(sucursal)
+        .order_by("nombre", "pk")
+        .values_list("nombre", flat=True)[:60]
+    )
+    if not categorias:
+        return None
+    return {
+        "categorias_disponibles": categorias,
+        "ejemplos_recientes_empresa": ejemplos_gastos_empresa(sucursal),
+    }
+
+
+def listar_categorias_gasto(usuario, sucursal, datos):
+    nombres = list(
+        categorias_gasto_disponibles(sucursal)
+        .order_by("nombre", "pk")
+        .values_list("nombre", flat=True)
+    )
+    if not nombres:
+        return f"No hay categorías de gasto activas en {sucursal.nombre}."
+    return f"Categorías de gasto disponibles — {sucursal.nombre}\n" + "\n".join(nombres)
+
+
+def preparar_gasto(usuario, sucursal, datos):
+    categoria = resolver_categoria_gasto(sucursal, datos.categoria)
+    fecha = datos.fecha or timezone.localdate()
+    return datos.model_copy(update={"categoria": categoria.nombre, "fecha": fecha})
+
+
+def registrar_gasto(usuario, sucursal, datos):
+    if not tiene_permiso_operacion(usuario, sucursal=sucursal, modulos=("finanzas",)):
+        raise DjangoValidationError("No tienes permiso para registrar gastos en esta sucursal.")
+    categoria = resolver_categoria_gasto(sucursal, datos.categoria)
+    fecha = datos.fecha or timezone.localdate()
+    gasto = Gasto(
+        sucursal=sucursal,
+        categoria=categoria,
+        descripcion=datos.descripcion,
+        monto=datos.monto,
+        fecha=fecha,
+        usuario=usuario,
+        estado=Gasto.Estado.REGISTRADO,
+    )
+    gasto.full_clean()
+    gasto.save()
+    return (
+        f"Gasto registrado (#{gasto.pk}) en {sucursal.nombre}: "
+        f"{categoria.nombre} — {datos.descripcion} por ${datos.monto} ({fecha.isoformat()})."
+    )
+
+
+def preparar_gastos_lote(usuario, sucursal, datos):
+    hoy = timezone.localdate()
+    items = []
+    for indice, item in enumerate(datos.gastos, start=1):
+        try:
+            categoria = resolver_categoria_gasto(sucursal, item.categoria)
+        except DjangoValidationError as exc:
+            raise DjangoValidationError(f"Gasto #{indice} («{item.descripcion}»): {exc.messages[0]}")
+        items.append(item.model_copy(update={"categoria": categoria.nombre, "fecha": item.fecha or hoy}))
+    return RegistroGastosLote(gastos=items)
+
+
+def registrar_gastos_lote(usuario, sucursal, datos):
+    if not tiene_permiso_operacion(usuario, sucursal=sucursal, modulos=("finanzas",)):
+        raise DjangoValidationError("No tienes permiso para registrar gastos en esta sucursal.")
+    hoy = timezone.localdate()
+    total = Decimal("0.00")
+    lineas = []
+    for item in datos.gastos:
+        categoria = resolver_categoria_gasto(sucursal, item.categoria)
+        fecha = item.fecha or hoy
+        gasto = Gasto(
+            sucursal=sucursal,
+            categoria=categoria,
+            descripcion=item.descripcion,
+            monto=item.monto,
+            fecha=fecha,
+            usuario=usuario,
+            estado=Gasto.Estado.REGISTRADO,
+        )
+        gasto.full_clean()
+        gasto.save()
+        total += item.monto
+        lineas.append(f"#{gasto.pk} · {item.descripcion} ({categoria.nombre}) — ${item.monto}")
+    return (
+        f"Se registraron {len(lineas)} gastos en {sucursal.nombre} (Total: ${total}):\n"
+        + "\n".join(lineas)
+    )
+
+
 def etiqueta_unidad(codigo):
     return dict(VarianteProducto.UnidadMedida.choices).get(codigo, codigo or "")
 
@@ -252,6 +429,15 @@ def resumen_operacion(op, sucursal):
             ("Variante", args.get("variante", "")),
             ("Precio de venta", f"${args.get('precio_venta', '')}"),
             ("Cantidad inicial a recibir", f"{args.get('cantidad', '')} {unidad}".strip()),
+        ]
+    if op.herramienta == "registrar_gasto":
+        return [
+            ("Acción", "Registro de gasto"),
+            ("Empresa / Sucursal", f"{sucursal.empresa.nombre} · {sucursal.nombre}"),
+            ("Categoría", args.get("categoria", "")),
+            ("Concepto", args.get("descripcion", "")),
+            ("Monto", f"${args.get('monto', '')}"),
+            ("Fecha", args.get("fecha", "")),
         ]
     return [(campo, valor) for campo, valor in args.items()]
 
@@ -311,8 +497,8 @@ HERRAMIENTAS = {
         preparar=preparar_entrada,
     ),
     "listar_productos": Herramienta(
-        "Lista los productos activos disponibles en la sucursal activa, sin pedir nombre. "
-        "Usa pagina=1 por defecto y permite consultar páginas siguientes.",
+        "Solo para consultar el catálogo de productos activos de la sucursal activa (nunca la uses "
+        "si el mensaje incluye montos en dinero, compras o listas de gastos).",
         ConsultaCatalogo, listar_productos, ("inventario",),
     ),
     "consultar_existencias": Herramienta(
@@ -322,5 +508,24 @@ HERRAMIENTAS = {
     "listar_variantes": Herramienta(
         "Lista variantes activas de un producto en la sucursal activa, incluso sin control de inventario.",
         ConsultaExistencias, listar_variantes, ("inventario",),
+    ),
+    "registrar_gasto": Herramienta(
+        "Registra un solo gasto en la sucursal activa (sin descontar caja chica ni ejecutar pagos); "
+        "requiere confirmación. Exige categoría, concepto/descripción y monto explícitos; "
+        "fecha opcional en YYYY-MM-DD (por defecto hoy).",
+        RegistroGasto, registrar_gasto, ("finanzas",), escritura=True,
+        preparar=preparar_gasto,
+    ),
+    "registrar_gastos_lote": Herramienta(
+        "Clasifica y registra varios gastos en una sola operación (1 a 25 elementos) en la sucursal activa; "
+        "requiere confirmación donde el usuario puede corregir categorías. Úsala cuando el usuario pegue "
+        "o mencione 2 o más conceptos con montos o precios en dinero (ej. '$2600' o '- 7000'), "
+        "en una o varias líneas, aunque no escriba la palabra 'gasto'.",
+        RegistroGastosLote, registrar_gastos_lote, ("finanzas",), escritura=True,
+        preparar=preparar_gastos_lote,
+    ),
+    "listar_categorias_gasto": Herramienta(
+        "Lista las categorías de gasto activas disponibles en la sucursal activa.",
+        ConsultaCategoriasGasto, listar_categorias_gasto, ("finanzas",),
     ),
 }

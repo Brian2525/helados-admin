@@ -1,5 +1,7 @@
 import uuid
 
+from decimal import Decimal
+
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core import signing
 from django.core.exceptions import PermissionDenied
@@ -13,12 +15,42 @@ from django.views.decorators.cache import never_cache
 
 from apps.core.mixins import SucursalActivaMixin, SucursalPermissionMixin
 from apps.sucursales.acceso import empresa_activa
-from .herramientas import HERRAMIENTAS, referencia_operacion, resumen_operacion
+from .herramientas import (
+    HERRAMIENTAS, categorias_gasto_disponibles, referencia_operacion, resumen_operacion,
+)
 from .services import Estado, procesar
 
 
 CLAVE_CONTEXTO = "agente_referencia"
 VIGENCIA_CONTEXTO = 900
+
+
+HERRAMIENTAS_MODO = {
+    "gastos": {"registrar_gastos_lote", "registrar_gasto", "listar_categorias_gasto"},
+    "inventario": {
+        "listar_productos", "consultar_existencias", "listar_variantes",
+        "recibir_existencias", "crear_producto_con_existencias",
+    },
+}
+
+
+def modos_disponibles(disponibles):
+    opciones = [("auto", "Automático")]
+    if set(disponibles) & HERRAMIENTAS_MODO["gastos"]:
+        opciones.append(("gastos", "Gastos (uno o varios)"))
+    if set(disponibles) & HERRAMIENTAS_MODO["inventario"]:
+        opciones.append(("inventario", "Inventario"))
+    return opciones
+
+
+def filtrar_por_modo(disponibles, modo):
+    if modo in HERRAMIENTAS_MODO:
+        return {
+            nombre: herramienta
+            for nombre, herramienta in disponibles.items()
+            if nombre in HERRAMIENTAS_MODO[modo]
+        }
+    return disponibles
 
 
 def referencia_reciente(request, sucursal):
@@ -50,6 +82,11 @@ class ChatView(LoginRequiredMixin, SucursalPermissionMixin, SucursalActivaMixin,
         if not disponibles:
             raise PermissionDenied
         referencia = referencia_reciente(request, sucursal)
+        opciones_modo = modos_disponibles(disponibles)
+        modos_validos = {codigo for codigo, _ in opciones_modo}
+        modo_actual = request.POST.get("modo", "auto") if request.method == "POST" else "auto"
+        if modo_actual not in modos_validos:
+            modo_actual = "auto"
 
         # Vincular el formulario al contexto evita operar desde una pestaña obsoleta.
         salt = f"agente:{request.user.pk}:{empresa.pk}:{sucursal.pk}"
@@ -57,6 +94,8 @@ class ChatView(LoginRequiredMixin, SucursalPermissionMixin, SucursalActivaMixin,
             "sucursal": sucursal, "empresa": empresa,
             "token": signing.dumps([str(uuid.uuid4()), False], salt=salt),
             "referencia": referencia,
+            "modos": opciones_modo,
+            "modo_actual": modo_actual,
         }
         if request.method == "POST" and request.POST.get("olvidar_referencia") == "1":
             request.session.pop(CLAVE_CONTEXTO, None)
@@ -70,11 +109,23 @@ class ChatView(LoginRequiredMixin, SucursalPermissionMixin, SucursalActivaMixin,
             except signing.BadSignature:
                 return HttpResponseBadRequest("Solicitud vencida o inválida. Vuelve a abrir el asistente.")
             mensaje = request.POST.get("mensaje", "").strip()
-            if not confirmar and not 1 <= len(mensaje) <= 1000:
-                return HttpResponseBadRequest("Escribe entre 1 y 1000 caracteres.")
+            if not confirmar and not 1 <= len(mensaje) <= 2000:
+                return HttpResponseBadRequest("Escribe entre 1 y 2000 caracteres.")
+            overrides_gastos = {
+                clave[len("categoria_"):]: valor
+                for clave, valor in request.POST.items()
+                if clave.startswith("categoria_") and clave[len("categoria_"):].isdigit()
+            } if confirmar else None
             contexto["mensaje"] = "Confirmar operación" if confirmar else mensaje
+            disponibles_solicitud = (
+                disponibles if confirmar else filtrar_por_modo(disponibles, modo_actual)
+            )
+            referencia_solicitud = None if modo_actual == "gastos" else referencia
             try:
-                op = procesar(request.user, sucursal, identificador, mensaje, confirmar, disponibles, referencia)
+                op = procesar(
+                    request.user, sucursal, identificador, mensaje, confirmar,
+                    disponibles_solicitud, referencia_solicitud, overrides_gastos=overrides_gastos,
+                )
             except OperationalError:
                 contexto.update(error="Servicio ocupado. Reintenta la misma solicitud.",
                                 token=request.POST["token"], reintentar=True)
@@ -96,8 +147,28 @@ class ChatView(LoginRequiredMixin, SucursalPermissionMixin, SucursalActivaMixin,
                 contexto["referencia"] = referencia_reciente(request, sucursal)
             if op.estado == Estado.PENDIENTE:
                 contexto["descripcion"] = disponibles[op.herramienta].descripcion
-                contexto["resumen"] = resumen_operacion(op, sucursal)
                 contexto["confirmacion"] = signing.dumps([identificador, True], salt=salt)
+                if op.herramienta == "registrar_gastos_lote":
+                    gastos = op.argumentos.get("gastos") or []
+                    contexto["lote_gastos"] = [
+                        {
+                            "indice": indice,
+                            "descripcion": item.get("descripcion", ""),
+                            "categoria": item.get("categoria", ""),
+                            "monto": item.get("monto", "0.00"),
+                            "fecha": item.get("fecha", ""),
+                        }
+                        for indice, item in enumerate(gastos)
+                    ]
+                    contexto["lote_total"] = sum(
+                        (Decimal(str(item.get("monto", "0"))) for item in gastos),
+                        Decimal("0.00"),
+                    )
+                    contexto["categorias_gasto"] = list(
+                        categorias_gasto_disponibles(sucursal).order_by("nombre", "pk")
+                    )
+                else:
+                    contexto["resumen"] = resumen_operacion(op, sucursal)
             elif op.estado == Estado.ERROR:
                 contexto["error"] = op.respuesta
         return render(request, "agente/chat.html", contexto)
