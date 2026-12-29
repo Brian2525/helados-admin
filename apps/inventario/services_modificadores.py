@@ -161,7 +161,35 @@ def validar_modificadores(variante_id, modificadores_ids, disponibles=None):
             raise ValidationError(
                 "La configuración del modificador no es válida."
             )
-        config.clean()
+        if config.variante.producto.tipo == "insumo":
+            raise ValidationError(
+                "No puedes asignar modificadores "
+                "a un producto que solo es insumo."
+            )
+        insumo_id = config.modificador.insumo_id
+        if insumo_id and config.cantidad <= 0:
+            raise ValidationError(
+                "La cantidad del insumo debe "
+                "ser mayor que cero."
+            )
+        if not insumo_id and config.cantidad != 0:
+            raise ValidationError(
+                "Una opción sin insumo debe "
+                "tener consumo igual a cero."
+            )
+        if insumo_id and insumo_id == config.variante_id:
+            raise ValidationError(
+                "Una variante no puede consumirse "
+                "a sí misma."
+            )
+        if (
+            insumo_id
+            and config.variante.producto.empresa_id
+            != config.modificador.insumo.producto.empresa_id
+        ):
+            raise ValidationError(
+                "El insumo del modificador debe pertenecer a la misma empresa."
+            )
 
     # ==========================================
     # VALIDAR MÍNIMOS Y MÁXIMOS
