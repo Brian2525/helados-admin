@@ -569,7 +569,9 @@ def existencia_teorica_diaria(
 
     for variante in variantes:
 
-        if variante.id not in cantidades_iniciales:
+        if variante.id not in cantidades_iniciales and (
+            variante.created_at <= fecha_corte or variante.id not in movimientos_por_variante
+        ):
 
             resultado.append({
                 "variante": variante,
@@ -583,9 +585,7 @@ def existencia_teorica_diaria(
 
             continue
 
-        cantidad_inicial = (
-            cantidades_iniciales[variante.id]
-        )
+        cantidad_inicial = cantidades_iniciales.get(variante.id, cero)
 
         consumo_ventas = consumos.get(
             variante.id,
@@ -608,6 +608,7 @@ def existencia_teorica_diaria(
             "inventario_inicial": cantidad_inicial,
             "fecha_ultimo_conteo": (
                 timezone.localtime(fecha_corte).date()
+                if variante.id in cantidades_iniciales else None
             ),
             "consumo_teorico": consumo_ventas,
             "movimientos_netos": movimientos_netos,

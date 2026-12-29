@@ -1,5 +1,6 @@
 import json
 import os
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -7,12 +8,17 @@ import httpx
 from django.contrib.auth.models import User
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
+from django.utils import timezone
 from openai import OpenAIError
 
 from apps.core.agente.herramientas import ConsultaExistencias, HERRAMIENTAS, Herramienta
 from apps.core.agente.services import proponer
 from apps.core.models import OperacionAgente
-from apps.inventario.models import Producto, VarianteProducto
+from apps.inventario.models import (
+    InventarioInicialAutorizado, InventarioInicialDetalle, MovimientoInventario,
+    Producto, VarianteProducto,
+)
+from apps.inventario.services import existencias_actuales_por_variante
 from apps.sucursales.models import Empresa, Sucursal
 
 
@@ -62,6 +68,318 @@ class AgenteTests(TestCase):
         op = OperacionAgente.objects.get()
         self.assertEqual((op.usuario, op.empresa, op.sucursal), (self.usuario, self.empresa, self.local))
         self.assertEqual(op.estado, "completada")
+
+    def test_consulta_nombre_compuesto_de_producto_y_variante(self):
+        producto = Producto.objects.create(
+            empresa=self.empresa, nombre="Bolsas de helado", controlar_inventario=True,
+        )
+        VarianteProducto.objects.create(producto=producto, nombre="Vainilla")
+        self.proponer.return_value.arguments = '{"producto":"bolsas de helado de vainilla"}'
+        self.assertContains(self.enviar(), "Bolsas de helado - Vainilla")
+
+    def test_consulta_plural_del_nombre_de_producto(self):
+        producto = Producto.objects.create(
+            empresa=self.empresa, nombre="Mordiscon", controlar_inventario=True,
+        )
+        VarianteProducto.objects.create(producto=producto, nombre="Mordiscon vainilla")
+        self.proponer.return_value.arguments = '{"producto":"mordiscones de vainilla"}'
+        respuesta = self.enviar(mensaje="¿Cuántos mordiscones de vainilla tenemos?")
+        self.assertContains(respuesta, "Mordiscon - Mordiscon vainilla")
+        self.assertNotContains(respuesta, "No encontré productos")
+
+    def test_consulta_producto_sin_control_de_inventario(self):
+        producto = Producto.objects.create(empresa=self.empresa, nombre="Mordiscon")
+        VarianteProducto.objects.create(producto=producto, nombre="Vainilla")
+        self.proponer.return_value.arguments = '{"producto":"Mordiscon vainilla"}'
+        respuesta = self.enviar(mensaje="¿Cuántas unidades hay de Mordiscon vainilla?")
+        self.assertContains(respuesta, "no tiene activado Controlar inventario")
+        self.assertNotContains(respuesta, "No encontré productos")
+
+    def test_listar_variantes_sin_control_de_inventario(self):
+        producto = Producto.objects.create(empresa=self.empresa, nombre="Bolsas de helado")
+        VarianteProducto.objects.create(producto=producto, nombre="Vainilla")
+        producto_ajeno = Producto.objects.create(empresa=self.otro.empresa, nombre="Bolsas de helado")
+        VarianteProducto.objects.create(producto=producto_ajeno, nombre="Chocolate Norte")
+        self.proponer.return_value = SimpleNamespace(
+            name="listar_variantes", arguments='{"producto":"bolsas de helado"}',
+        )
+        respuesta = self.enviar(mensaje="¿Qué variantes hay en bolsas de helado?")
+        self.assertContains(respuesta, "Bolsas de helado - Vainilla")
+        self.assertNotContains(respuesta, "Chocolate Norte")
+
+    def test_listar_variantes_no_mezcla_productos(self):
+        bolsas = Producto.objects.create(empresa=self.empresa, nombre="Bolsas de helado")
+        litros = Producto.objects.create(empresa=self.empresa, nombre="Litro de helado")
+        VarianteProducto.objects.create(producto=bolsas, nombre="Vainilla")
+        VarianteProducto.objects.create(producto=litros, nombre="Chocolate")
+        self.proponer.return_value = SimpleNamespace(
+            name="listar_variantes", arguments='{"producto":"helado"}',
+        )
+        respuesta = self.enviar(mensaje="¿Qué variantes hay de helado?")
+        self.assertContains(respuesta, "Encontré varios productos")
+        self.assertNotContains(respuesta, "Variantes disponibles")
+
+    def test_listar_productos_solo_de_empresa_activa(self):
+        producto = Producto.objects.create(empresa=self.empresa, nombre="Bolsas de helado")
+        VarianteProducto.objects.create(producto=producto, nombre="Vainilla")
+        ajeno = Producto.objects.create(empresa=self.otro.empresa, nombre="Solo Norte")
+        VarianteProducto.objects.create(producto=ajeno, nombre="Única")
+        self.proponer.return_value = SimpleNamespace(
+            name="listar_productos", arguments='{}',
+        )
+        respuesta = self.enviar(mensaje="¿Qué productos tengo disponibles?")
+        self.assertContains(respuesta, "Productos disponibles (1-2 de 2)")
+        self.assertContains(respuesta, "Bolsas de helado")
+        self.assertNotContains(respuesta, "Solo Norte")
+
+    def preparar_inventario_inicial(self):
+        corte = InventarioInicialAutorizado.objects.create(
+            sucursal=self.local, usuario=self.usuario,
+            estado=InventarioInicialAutorizado.Estado.AUTORIZADO,
+            fecha_corte=timezone.now(),
+        )
+        variante = VarianteProducto.objects.get(producto__empresa=self.empresa, producto__nombre="Helado")
+        InventarioInicialDetalle.objects.create(inventario=corte, variante=variante, cantidad=Decimal("10"))
+        return variante
+
+    def test_recibir_existencias_confirmacion_e_idempotencia(self):
+        variante = self.preparar_inventario_inicial()
+        self.proponer.return_value = SimpleNamespace(
+            name="recibir_existencias",
+            arguments='{"producto":"Helado","variante":"Sabor Centro","cantidad":"2.5"}',
+        )
+        respuesta = self.enviar(mensaje="Recibe 2.5 de Helado Sabor Centro")
+        self.assertContains(respuesta, "Confirmar operación")
+        self.assertFalse(MovimientoInventario.objects.filter(variante=variante).exists())
+        token = respuesta.context["confirmacion"]
+        for _ in range(2):
+            self.assertContains(self.enviar(token=token), "Recibidas")
+        self.assertEqual(MovimientoInventario.objects.filter(variante=variante).count(), 1)
+        self.assertEqual(existencias_actuales_por_variante(self.local)[variante.pk]["cantidad_teorica"], Decimal("12.5"))
+
+    def test_seguimiento_usa_ultima_variante_en_la_sucursal(self):
+        variante = self.preparar_inventario_inicial()
+        consulta = self.enviar(mensaje="¿Cuánto Helado queda?")
+        referencia = self.client.session["agente_referencia"]
+        self.assertEqual((referencia["producto"], referencia["variante"]), ("Helado", "Sabor Centro"))
+        self.token = consulta.context["token"]
+        self.proponer.return_value = SimpleNamespace(
+            name="recibir_existencias",
+            arguments='{"producto":"Helado","variante":"Sabor Centro","cantidad":"13"}',
+        )
+        propuesta = self.enviar(mensaje="Agrega 13 unidades")
+        self.proponer.assert_called_once()
+        self.assertEqual(propuesta.context["operacion"].argumentos["unidad"], "unidad")
+        self.assertContains(propuesta, "Confirmar operación")
+        self.assertFalse(MovimientoInventario.objects.filter(variante=variante).exists())
+        self.assertContains(self.enviar(token=propuesta.context["confirmacion"]), "Recibidas 13")
+        self.assertEqual(MovimientoInventario.objects.filter(variante=variante).count(), 1)
+
+    def test_contexto_no_cruza_empresa_ni_sucursal(self):
+        self.enviar()
+        self.seleccionar(self.otro)
+        respuesta = self.client.get(self.url)
+        self.assertNotContains(respuesta, "Referencia reciente")
+        self.assertNotIn("agente_referencia", self.client.session)
+
+    def test_contexto_expira(self):
+        self.enviar()
+        sesion = self.client.session
+        referencia = sesion["agente_referencia"]
+        referencia["creada"] -= 901
+        sesion["agente_referencia"] = referencia
+        sesion.save()
+        respuesta = self.client.get(self.url)
+        self.assertNotContains(respuesta, "Referencia reciente")
+        self.assertNotIn("agente_referencia", self.client.session)
+
+    def test_listado_general_limpia_referencia_anterior(self):
+        consulta = self.enviar()
+        self.assertIn("agente_referencia", self.client.session)
+        self.token = consulta.context["token"]
+        self.proponer.return_value = SimpleNamespace(name="listar_productos", arguments='{}')
+        self.enviar(mensaje="¿Qué productos hay?")
+        self.assertNotIn("agente_referencia", self.client.session)
+
+    def test_olvidar_referencia(self):
+        self.enviar()
+        self.assertIn("agente_referencia", self.client.session)
+        respuesta = self.client.post(self.url, {"olvidar_referencia": "1"})
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertNotIn("agente_referencia", self.client.session)
+        self.proponer.assert_called_once()
+
+    def test_recibir_existencias_resuelve_y_confirma_nombre_del_catalogo(self):
+        self.preparar_inventario_inicial()
+        producto = Producto.objects.create(
+            empresa=self.empresa, nombre="Mordiscon", controlar_inventario=True,
+        )
+        variante = VarianteProducto.objects.create(producto=producto, nombre="Mordiscon vainilla")
+        corte = InventarioInicialAutorizado.objects.get(sucursal=self.local)
+        InventarioInicialDetalle.objects.create(inventario=corte, variante=variante, cantidad=Decimal("10"))
+        self.proponer.return_value = SimpleNamespace(
+            name="recibir_existencias",
+            arguments='{"producto":"mordiscones de vainilla","variante":"vainilla","cantidad":"2"}',
+        )
+        respuesta = self.enviar(mensaje="Recibe 2 mordiscones de vainilla")
+        self.assertContains(respuesta, "Confirmar operación")
+        self.assertEqual(respuesta.context["operacion"].argumentos["producto"], "Mordiscon")
+        self.assertEqual(respuesta.context["operacion"].argumentos["variante"], "Mordiscon vainilla")
+        self.assertContains(self.enviar(token=respuesta.context["confirmacion"]), "Recibidas 2")
+        self.assertEqual(MovimientoInventario.objects.filter(variante=variante).count(), 1)
+
+    def test_crear_producto_con_precio_y_existencia(self):
+        self.preparar_inventario_inicial()
+        self.usuario.perfil.administracion = True
+        self.usuario.perfil.save()
+        self.proponer.return_value = SimpleNamespace(
+            name="crear_producto_con_existencias",
+            arguments='{"producto":"Paleta","variante":"Fresa","unidad":"unidad","cantidad":"3","precio_venta":"29.50"}',
+        )
+        respuesta = self.enviar(mensaje="Crea Paleta Fresa, 3 unidades, precio 29.50")
+        self.assertContains(respuesta, "Confirmar operación")
+        self.assertFalse(Producto.objects.filter(nombre="Paleta").exists())
+        token = respuesta.context["confirmacion"]
+        for _ in range(2):
+            self.assertContains(self.enviar(token=token), "Creado Paleta - Fresa")
+        variante = VarianteProducto.objects.get(producto__nombre="Paleta")
+        self.assertEqual(variante.precio_venta, Decimal("29.50"))
+        self.assertEqual(MovimientoInventario.objects.filter(variante=variante).count(), 1)
+        self.assertEqual(existencias_actuales_por_variante(self.local)[variante.pk]["cantidad_teorica"], Decimal("3"))
+
+    def test_crear_producto_exige_administracion(self):
+        self.preparar_inventario_inicial()
+        self.proponer.return_value = SimpleNamespace(
+            name="crear_producto_con_existencias",
+            arguments='{"producto":"Paleta","variante":"Fresa","unidad":"unidad","cantidad":"3","precio_venta":"29.50"}',
+        )
+        self.assertNotContains(self.enviar(), "Confirmar operación")
+        self.assertFalse(Producto.objects.filter(nombre="Paleta").exists())
+
+    def test_crear_producto_sin_administracion_da_mensaje_claro(self):
+        self.preparar_inventario_inicial()
+        respuesta = self.enviar(mensaje="Crea un nuevo producto Paleta Fresa, 3 unidades, precio 29.50")
+        self.assertContains(respuesta, "No tienes permiso para crear productos")
+        self.assertContains(respuesta, "Administración e Inventario")
+        self.assertNotContains(respuesta, "Confirmar operación")
+        self.assertFalse(Producto.objects.filter(nombre="Paleta").exists())
+        self.proponer.assert_not_called()
+
+    def test_crear_producto_pide_precio_faltante(self):
+        self.usuario.perfil.administracion = True
+        self.usuario.perfil.save()
+        self.proponer.return_value = SimpleNamespace(
+            name="crear_producto_con_existencias",
+            arguments='{"producto":"Paleta","variante":"Fresa","unidad":"unidad","cantidad":"3"}',
+        )
+        self.assertContains(self.enviar(), "Faltan datos: precio_venta")
+        self.assertFalse(Producto.objects.filter(nombre="Paleta").exists())
+
+    def test_crear_producto_exige_inventario_inicial(self):
+        self.usuario.perfil.administracion = True
+        self.usuario.perfil.save()
+        self.proponer.return_value = SimpleNamespace(
+            name="crear_producto_con_existencias",
+            arguments='{"producto":"Paleta","variante":"Fresa","unidad":"unidad","cantidad":"3","precio_venta":"29.50"}',
+        )
+        respuesta = self.enviar()
+        self.assertContains(respuesta, "necesita un inventario inicial autorizado")
+        self.assertNotIn("confirmacion", respuesta.context)
+        self.assertFalse(Producto.objects.filter(nombre="Paleta").exists())
+
+    def test_crear_producto_no_duplica_nombre(self):
+        self.preparar_inventario_inicial()
+        self.usuario.perfil.administracion = True
+        self.usuario.perfil.save()
+        self.proponer.return_value = SimpleNamespace(
+            name="crear_producto_con_existencias",
+            arguments='{"producto":"helado","variante":"Nueva","unidad":"unidad","cantidad":"3","precio_venta":"29.50"}',
+        )
+        respuesta = self.enviar()
+        self.assertContains(respuesta, "Ya existe un producto")
+        self.assertNotIn("confirmacion", respuesta.context)
+        self.assertFalse(VarianteProducto.objects.filter(nombre="Nueva").exists())
+
+    def test_rechaza_consulta_de_otra_empresa(self):
+        self.proponer.return_value = SimpleNamespace(name="listar_productos", arguments='{}')
+        respuesta = self.enviar(mensaje="¿Qué productos tiene la otra empresa?")
+        self.assertContains(respuesta, "Solo puedo consultar u operar en la empresa y sucursal activas")
+        self.assertNotContains(respuesta, "Productos disponibles")
+        self.proponer.assert_not_called()
+
+    def test_rechaza_consulta_de_otra_sucursal(self):
+        sucursal_sur = Sucursal.objects.create(nombre="Sur", empresa=self.empresa)
+        sucursal_sur.usuarios.add(self.usuario)
+        self.proponer.return_value = SimpleNamespace(name="listar_productos", arguments='{}')
+        for pregunta in (
+            "¿Qué productos hay en otra sucursal?",
+            "¿Qué productos hay en sucursal 3?",
+            "¿Qué productos hay en la sucursal Sur?",
+        ):
+            self.token = self.client.get(self.url).context["token"]
+            respuesta = self.enviar(mensaje=pregunta)
+            self.assertContains(respuesta, "Solo puedo consultar u operar en la empresa y sucursal activas")
+            self.assertNotContains(respuesta, "Productos disponibles")
+        self.proponer.assert_not_called()
+
+    def test_permite_consulta_en_sucursal_activa_con_frase_natural(self):
+        self.proponer.return_value = SimpleNamespace(name="listar_productos", arguments='{}')
+        respuesta = self.enviar(mensaje="¿Qué productos tengo disponibles en esta sucursal hoy?")
+        self.assertContains(respuesta, "Productos disponibles (1-1 de 1) — Centro")
+
+    def test_rechaza_establecer_inventario_inicial_como_recepcion(self):
+        self.preparar_inventario_inicial()
+        self.proponer.return_value = SimpleNamespace(
+            name="recibir_existencias",
+            arguments='{"producto":"Helado","variante":"Sabor Centro","cantidad":"30"}',
+        )
+        respuesta = self.enviar(mensaje="Pon como inventario inicial 30 unidades de Helado Sabor Centro")
+        self.assertContains(respuesta, "no puede establecer ni autorizar inventario inicial")
+        self.assertNotIn("confirmacion", respuesta.context)
+        self.assertFalse(MovimientoInventario.objects.exists())
+
+    def test_confirmacion_muestra_resumen_y_permite_cancelar_sin_guardar(self):
+        variante = self.preparar_inventario_inicial()
+        self.proponer.return_value = SimpleNamespace(
+            name="recibir_existencias",
+            arguments='{"producto":"Helado","variante":"Sabor Centro","cantidad":"2.5"}',
+        )
+        propuesta = self.enviar(mensaje="Recibe 2.5 de Helado Sabor Centro")
+        self.assertContains(propuesta, "Resumen — Revisa antes de confirmar")
+        self.assertContains(propuesta, "Saldo actual")
+        self.assertContains(propuesta, "Saldo estimado al confirmar")
+        self.assertContains(propuesta, "12.5")
+        self.assertContains(propuesta, "Volver al chat")
+        # Cancelar volviendo al chat no ejecuta movimientos
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        self.assertFalse(MovimientoInventario.objects.filter(variante=variante).exists())
+        # Al confirmar con su token sí registra e informa saldo anterior y nuevo saldo
+        confirmada = self.enviar(token=propuesta.context["confirmacion"])
+        self.assertContains(confirmada, "Saldo anterior:")
+        self.assertContains(confirmada, "Nuevo saldo:")
+        self.assertEqual(MovimientoInventario.objects.filter(variante=variante).count(), 1)
+
+    def test_recibir_existencias_no_cruza_empresas(self):
+        self.preparar_inventario_inicial()
+        self.proponer.return_value = SimpleNamespace(
+            name="recibir_existencias",
+            arguments='{"producto":"Helado","variante":"Sabor Norte","cantidad":"2.5"}',
+        )
+        respuesta = self.enviar()
+        self.assertContains(respuesta, "producto y variante únicos y activos")
+        self.assertNotIn("confirmacion", respuesta.context)
+        self.assertFalse(MovimientoInventario.objects.exists())
+
+    def test_recibir_existencias_rechaza_unidad_distinta(self):
+        self.preparar_inventario_inicial()
+        self.proponer.return_value = SimpleNamespace(
+            name="recibir_existencias",
+            arguments='{"producto":"Helado","variante":"Sabor Centro","cantidad":"2.5","unidad":"l"}',
+        )
+        respuesta = self.enviar()
+        self.assertContains(respuesta, "La unidad de inventario")
+        self.assertNotIn("confirmacion", respuesta.context)
+        self.assertFalse(MovimientoInventario.objects.exists())
 
     def test_id_no_admite_otro_mensaje(self):
         self.enviar()
@@ -142,7 +460,7 @@ class AgenteTests(TestCase):
 
 
 class ProveedorTests(SimpleTestCase):
-    @patch.dict(os.environ, AGENTE_API_KEY="prueba", AGENTE_MODELO="modelo-prueba")
+    @patch.dict(os.environ, AGENTE_API_KEY="prueba", AGENTE_MODELO="gpt-6-luna")
     @patch("httpx.Client.send")
     def test_sdk_solo_envia_mensaje_y_herramientas(self, enviar):
         funcion = {"name": "consultar_existencias", "arguments": '{"producto":"Helado"}'}
@@ -155,9 +473,19 @@ class ProveedorTests(SimpleTestCase):
         llamada = proponer("¿Cuánto Helado queda?", HERRAMIENTAS)
         self.assertEqual(llamada.name, funcion["name"])
         payload = json.loads(enviar.call_args.args[0].content)
-        self.assertEqual(payload["model"], "modelo-prueba")
+        self.assertEqual(payload["model"], "gpt-6-luna")
+        self.assertEqual(payload["reasoning_effort"], "none")
         self.assertFalse(payload["store"])
         self.assertEqual(payload["messages"][-1]["content"], "¿Cuánto Helado queda?")
-        esquema = payload["tools"][0]["function"]["parameters"]
+        esquema = next(
+            herramienta["function"]["parameters"] for herramienta in payload["tools"]
+            if herramienta["function"]["name"] == "consultar_existencias"
+        )
         self.assertEqual(list(esquema["properties"]), ["producto"])
         self.assertFalse(esquema["additionalProperties"])
+        proponer("Agrega 13 unidades", HERRAMIENTAS, {
+            "producto": "Helado", "variante": "Sabor Centro", "unidad": "unidad",
+        })
+        seguimiento = json.loads(enviar.call_args.args[0].content)
+        self.assertIn("Sabor Centro", seguimiento["messages"][1]["content"])
+        self.assertEqual(seguimiento["messages"][-1]["content"], "Agrega 13 unidades")
