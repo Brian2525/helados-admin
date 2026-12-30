@@ -14,11 +14,12 @@ from openai import OpenAIError
 from apps.core.agente.herramientas import ConsultaExistencias, HERRAMIENTAS, Herramienta
 from apps.compras.models import CuentaPorPagar, PagoCuentaPorPagar, Proveedor
 from apps.servicios.models import ServicioRecurrente
+from apps.ventas.models import CierreDiario, CorteCaja, Venta
 from apps.core.agente.services import proponer
 from apps.core.models import OperacionAgente
 from apps.gastos.models import CajaChica, CategoriaGasto, Gasto
 from apps.inventario.models import (
-    InventarioInicialAutorizado, InventarioInicialDetalle, MovimientoInventario,
+    InventarioDiario, InventarioInicialAutorizado, InventarioInicialDetalle, MovimientoInventario,
     Producto, Receta, RecetaDetalle, VarianteProducto,
 )
 from apps.inventario.services import (
@@ -848,6 +849,108 @@ class AgenteTests(TestCase):
         self.assertContains(respuesta, "primer pago")
         self.assertNotIn("confirmacion", respuesta.context)
         self.assertFalse(ServicioRecurrente.objects.exists())
+
+    def test_cierre_caja_consulta_y_corte_con_confirmacion_e_idempotencia(self):
+        self.usuario.perfil.inventario = False
+        self.usuario.perfil.ventas = True
+        self.usuario.perfil.save()
+        Venta.objects.create(
+            sucursal=self.local, usuario=self.usuario,
+            estado=Venta.EstadoVenta.CONFIRMADA,
+            total=Decimal("300.00"), efectivo=Decimal("200.00"), tarjeta=Decimal("100.00"),
+            fecha_hora=timezone.now(),
+        )
+        # Consultar estado del cierre de caja
+        self.proponer.return_value = SimpleNamespace(name="consultar_estado_cierre_caja", arguments="{}")
+        estado = self.enviar(modo="cierre_caja", mensaje="¿Cómo va el cierre de caja?")
+        self.assertContains(estado, "Ventas pendientes de corte: 1")
+        self.assertContains(estado, "$300.00")
+        self.assertContains(estado, "Efectivo: $200.00")
+
+        # Registrar corte con confirmación e idempotencia (fondo de cambio por defecto = 1000.00)
+        from apps.ventas.caja_config import FONDO_CAMBIO
+        contado = Decimal("200.00") + FONDO_CAMBIO + Decimal("15.00")
+        self.token = self.client.get(self.url).context["token"]
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_corte_caja",
+            arguments=json.dumps({"efectivo_contado": str(contado)}),
+        )
+        propuesta = self.enviar(modo="cierre_caja", mensaje=f"Cierre de caja, conté ${contado}")
+        self.assertContains(propuesta, "Corte de caja manual")
+        self.assertContains(propuesta, "sobrante")
+        self.assertContains(propuesta, "$15.00")
+        self.assertFalse(CorteCaja.objects.exists())
+
+        token = propuesta.context["confirmacion"]
+        for _ in range(2):
+            confirmada = self.enviar(token=token)
+            self.assertContains(confirmada, "Corte de caja registrado")
+        self.assertEqual(CorteCaja.objects.count(), 1)
+        self.assertIsNotNone(Venta.objects.get().corte_caja_id)
+
+        # Ya sin ventas pendientes, rechaza un nuevo corte antes de confirmar
+        self.token = self.client.get(self.url).context["token"]
+        vacia = self.enviar(modo="cierre_caja", mensaje="Cierre de caja, conté $1000")
+        self.assertContains(vacia, "No hay ventas pendientes de corte")
+        self.assertNotIn("confirmacion", vacia.context)
+
+    def test_cierre_inventario_pendientes_lote_y_bloqueo_finalizado(self):
+        variante = self.preparar_inventario_inicial()
+        # Consultar pendientes
+        self.proponer.return_value = SimpleNamespace(
+            name="consultar_pendientes_cierre_inventario", arguments="{}",
+        )
+        pend = self.enviar(modo="cierre_inventario", mensaje="¿Qué falta por contar hoy?")
+        self.assertContains(pend, "Contados hoy: 0 de 1")
+        self.assertContains(pend, "Helado - Sabor Centro")
+
+        # Registrar conteo en lote con tabla de diferencias y confirmación
+        self.token = self.client.get(self.url).context["token"]
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_cierre_inventario_lote",
+            arguments=json.dumps({"conteos": [
+                {"producto": "Helado", "variante": "Sabor Centro", "cantidad_fisica": "8"},
+            ]}),
+        )
+        propuesta = self.enviar(modo="cierre_inventario", mensaje="Helado Sabor Centro 8")
+        self.assertContains(propuesta, "Resumen de cierre de inventario")
+        self.assertContains(propuesta, "-2")
+        self.assertFalse(InventarioDiario.objects.exists())
+
+        confirmada = self.enviar(token=propuesta.context["confirmacion"])
+        self.assertContains(confirmada, "Cierre de inventario registrado (1 variantes)")
+        self.assertContains(confirmada, "Todas las variantes controladas de hoy quedaron contadas")
+        registro = InventarioDiario.objects.get(sucursal=self.local, variante=variante)
+        self.assertEqual(registro.cantidad, Decimal("8"))
+        self.assertEqual(registro.usuario, self.usuario)
+
+        # Si el cierre diario ya fue finalizado, rechaza nuevos conteos
+        CierreDiario.objects.create(
+            sucursal=self.local, fecha=timezone.localdate(),
+            estado=CierreDiario.Estado.COMPLETADO, responsable=self.usuario,
+        )
+        self.token = self.client.get(self.url).context["token"]
+        bloqueado = self.enviar(modo="cierre_inventario", mensaje="Helado Sabor Centro 9")
+        self.assertContains(bloqueado, "ya fue finalizado")
+        self.assertNotIn("confirmacion", bloqueado.context)
+
+    def test_coincidencia_difusa_resuelve_plural_y_typo_copa_fiesta(self):
+        corte = InventarioInicialAutorizado.objects.create(
+            sucursal=self.local, usuario=self.usuario,
+            estado=InventarioInicialAutorizado.Estado.AUTORIZADO,
+            fecha_corte=timezone.now() - timezone.timedelta(minutes=5),
+        )
+        producto = Producto.objects.create(
+            empresa=self.empresa, nombre="Copa fiesta", controlar_inventario=True,
+        )
+        variante = VarianteProducto.objects.create(producto=producto, nombre="Copa fiesta sencilla")
+        InventarioInicialDetalle.objects.create(inventario=corte, variante=variante, cantidad=Decimal("7"))
+        self.proponer.return_value = SimpleNamespace(
+            name="consultar_existencias", arguments='{"producto":"copas fiesas"}',
+        )
+        respuesta = self.enviar(mensaje="¿Cuántas copas fiesas hay?")
+        self.assertContains(respuesta, "Copa fiesta - Copa fiesta sencilla")
+        self.assertContains(respuesta, "7")
 
     def test_crear_producto_pide_precio_faltante(self):
         self.usuario.perfil.administracion = True

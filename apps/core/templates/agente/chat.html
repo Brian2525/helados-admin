@@ -76,6 +76,38 @@
                     </div>
                     <p class="text-xs text-amber-800">Si corriges una categoría, el sistema usará tus registros recientes para clasificar mejor la próxima vez. No se ha guardado nada todavía.</p>
                 </div>
+            {% elif confirmacion and lote_cierre %}
+                <div class="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900">
+                    <div>
+                        <h2 class="text-lg font-semibold">Resumen de cierre de inventario — Revisa antes de confirmar</h2>
+                        <p class="text-xs text-amber-800">{{ empresa.nombre }} · {{ sucursal.nombre }} — {{ lote_cierre|length }} variante(s)</p>
+                    </div>
+                    <div class="overflow-x-auto rounded-lg border border-amber-200 bg-white">
+                        <table class="min-w-full divide-y divide-slate-200 text-sm">
+                            <thead class="bg-slate-50 text-slate-600">
+                                <tr>
+                                    <th scope="col" class="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide">Producto / Variante</th>
+                                    <th scope="col" class="px-3 py-2 text-right text-xs font-semibold uppercase tracking-wide">Teórico</th>
+                                    <th scope="col" class="px-3 py-2 text-right text-xs font-semibold uppercase tracking-wide">Físico</th>
+                                    <th scope="col" class="px-3 py-2 text-right text-xs font-semibold uppercase tracking-wide">Diferencia</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-200 bg-white text-slate-900">
+                                {% for fila in lote_cierre %}
+                                    <tr>
+                                        <td class="px-3 py-2 font-medium">{{ fila.etiqueta }}{% if fila.unidad %} <span class="text-xs text-slate-500">({{ fila.unidad }})</span>{% endif %}</td>
+                                        <td class="px-3 py-2 text-right text-slate-600 tabular-nums">{% if fila.teorico is not None %}{{ fila.teorico }}{% else %}sin base{% endif %}</td>
+                                        <td class="px-3 py-2 text-right font-semibold tabular-nums">{{ fila.fisico }}</td>
+                                        <td class="px-3 py-2 text-right font-semibold tabular-nums {% if fila.diferencia is not None and fila.diferencia < 0 %}text-red-700{% elif fila.diferencia is not None and fila.diferencia > 0 %}text-emerald-700{% else %}text-slate-600{% endif %}">
+                                            {% if fila.diferencia is not None %}{% if fila.diferencia > 0 %}+{% endif %}{{ fila.diferencia }}{% else %}—{% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    <p class="text-xs text-amber-800">No se ha guardado ningún conteo todavía. Confirma para guardar o pulsa «Volver al chat» para cancelar.</p>
+                </div>
             {% elif confirmacion %}
                 <div class="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900">
                     <h2 class="text-lg font-semibold">Resumen — Revisa antes de confirmar</h2>

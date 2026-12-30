@@ -1,7 +1,9 @@
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
+from difflib import SequenceMatcher
 from typing import Callable, Literal
+import unicodedata
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Q
@@ -14,14 +16,19 @@ from apps.gastos.categorias import categorias_para_sucursales
 from apps.gastos.models import CajaChica, CategoriaGasto, Gasto
 from apps.gastos.services import registrar_gasto_caja_chica as ejecutar_gasto_caja_chica
 from apps.inventario.models import (
-    InventarioInicialAutorizado, MovimientoInventario, Producto, Receta, VarianteProducto,
+    InventarioDiario, InventarioInicialAutorizado, MovimientoInventario,
+    Producto, Receta, VarianteProducto,
 )
 from apps.inventario.services import (
-    existencias_actuales_por_variante, registrar_entrada_inventario,
+    existencia_teorica_diaria, existencias_actuales_por_variante, registrar_entrada_inventario,
     registrar_merma as ejecutar_merma_inventario, registrar_preparacion,
 )
 from apps.servicios.models import ServicioRecurrente
 from apps.sucursales.models import Empresa, Sucursal
+from apps.ventas.models import CierreDiario, CorteCaja
+from apps.ventas.services_cortes import (
+    fecha_transicion_cortes, generar_corte_caja, resumen_pendiente_corte,
+)
 
 
 class ConsultaExistencias(BaseModel):
@@ -123,6 +130,37 @@ class RegistroServicioRecurrente(BaseModel):
     observaciones: str = Field(default="", max_length=500, description="Notas opcionales")
 
 
+class ConsultaCierreInventario(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class ItemConteoInventario(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    producto: str = Field(min_length=1, max_length=200, description="Nombre del producto o variante contada")
+    variante: str = Field(default="", max_length=200, description="Nombre de variante (opcional si el producto la identifica)")
+    cantidad_fisica: Decimal = Field(ge=0, max_digits=12, decimal_places=4, allow_inf_nan=False)
+
+
+class RegistroCierreInventarioLote(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    conteos: list[ItemConteoInventario] = Field(
+        min_length=1, max_length=50,
+        description="Lista de conteos físicos del día (1 a 50 productos/variantes).",
+    )
+
+
+class ConsultaCierreCaja(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class RegistroCorteCaja(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    efectivo_contado: Decimal = Field(
+        ge=0, max_digits=12, decimal_places=2, allow_inf_nan=False,
+        description="Total de efectivo físico contado en caja (incluye fondo de cambio).",
+    )
+
+
 class ConsultaCuentasPorPagar(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     limite: int = Field(default=10, ge=1, le=25, description="Cantidad máxima de cuentas a mostrar (1 a 25)")
@@ -145,6 +183,76 @@ def filtro_nombre(termino, campos):
     return filtro
 
 
+def _norm_catalogo(texto):
+    sin_acentos = "".join(
+        c for c in unicodedata.normalize("NFKD", texto or "")
+        if not unicodedata.combining(c)
+    )
+    return " ".join(sin_acentos.lower().split())
+
+
+def _stem_basico(texto):
+    palabras = []
+    for palabra in _norm_catalogo(texto).split():
+        if len(palabra) > 5 and palabra.endswith("es"):
+            palabras.append(palabra[:-2])
+        elif len(palabra) > 4 and palabra.endswith("s"):
+            palabras.append(palabra[:-1])
+        else:
+            palabras.append(palabra)
+    return " ".join(palabras)
+
+
+def buscar_variante_difusa(catalogo, consulta, permitir_auto=True):
+    q = _stem_basico(consulta)
+    if len(q) < 3:
+        return None, []
+    puntajes = []
+    for variante in catalogo[:200]:
+        completo = _stem_basico(f"{variante.producto.nombre} {variante.nombre}")
+        solo_prod = _stem_basico(variante.producto.nombre)
+        solo_var = _stem_basico(variante.nombre)
+        ratio = max(
+            SequenceMatcher(None, q, completo).ratio(),
+            SequenceMatcher(None, q, solo_prod).ratio(),
+            SequenceMatcher(None, q, solo_var).ratio(),
+        )
+        if ratio >= 0.65:
+            puntajes.append((ratio, variante))
+    puntajes.sort(key=lambda item: item[0], reverse=True)
+    if not puntajes:
+        return None, []
+    mejor_ratio, mejor_variante = puntajes[0]
+    segundo_ratio = puntajes[1][0] if len(puntajes) > 1 else 0.0
+    if permitir_auto and mejor_ratio >= 0.85 and (len(puntajes) == 1 or mejor_ratio - segundo_ratio >= 0.12):
+        return mejor_variante, []
+    return None, [v for _, v in puntajes[:3]]
+
+
+def contexto_catalogo_inventario_para_llm(sucursal):
+    variantes = list(
+        VarianteProducto.objects.select_related("producto")
+        .filter(
+            activo=True, producto__activo=True, producto__empresa_id=sucursal.empresa_id,
+        )
+        .exclude(sucursales_deshabilitadas__sucursal=sucursal)
+        .order_by("producto__nombre", "nombre", "pk")[:80]
+    )
+    if not variantes:
+        return None
+    return {
+        "catalogo_inventario": [
+            {
+                "producto": v.producto.nombre,
+                "variante": v.nombre,
+                "unidad": v.get_unidad_medida_display(),
+                "controlar_inventario": v.producto.controlar_inventario,
+            }
+            for v in variantes
+        ]
+    }
+
+
 def resolver_entrada(sucursal, datos):
     catalogo = VarianteProducto.objects.select_related("producto").filter(
         activo=True, producto__activo=True, producto__controlar_inventario=True,
@@ -155,12 +263,21 @@ def resolver_entrada(sucursal, datos):
     )[:2])
     if not variantes:
         terminos = [palabra for palabra in f"{datos.producto} {datos.variante}".split() if len(palabra) > 2]
-        if not terminos:
-            raise DjangoValidationError("Especifica un producto y variante únicos y activos de esta sucursal.")
-        coincidencia = Q()
-        for termino in terminos:
-            coincidencia &= filtro_nombre(termino, ("producto__nombre", "nombre"))
-        variantes = list(catalogo.filter(coincidencia).distinct()[:3])
+        if terminos:
+            coincidencia = Q()
+            for termino in terminos:
+                coincidencia &= filtro_nombre(termino, ("producto__nombre", "nombre"))
+            variantes = list(catalogo.filter(coincidencia).distinct()[:3])
+    if not variantes:
+        _, sugerencias = buscar_variante_difusa(
+            catalogo, f"{datos.producto} {datos.variante}", permitir_auto=False,
+        )
+        if sugerencias:
+            opciones = ", ".join(str(v) for v in sugerencias)
+            raise DjangoValidationError(
+                f"Especifica un producto y variante únicos y activos de esta sucursal. "
+                f"¿Quisiste decir: {opciones}?"
+            )
     if len(variantes) != 1:
         raise DjangoValidationError("Especifica un producto y variante únicos y activos de esta sucursal.")
     variante = variantes[0]
@@ -273,7 +390,18 @@ def consultar_existencias(usuario, sucursal, datos):
     if not variantes:
         if catalogo.filter(producto__controlar_inventario=False).exists():
             return "Encontré el producto, pero no tiene activado Controlar inventario; no hay existencias teóricas para consultar."
-        return "No encontré productos con ese nombre en esta sucursal."
+        catalogo_sucursal = VarianteProducto.objects.select_related("producto").filter(
+            activo=True, producto__activo=True, producto__controlar_inventario=True,
+            producto__empresa_id=sucursal.empresa_id,
+        ).exclude(sucursales_deshabilitadas__sucursal=sucursal)
+        unica, sugerencias = buscar_variante_difusa(catalogo_sucursal, datos.producto)
+        if unica:
+            variantes = [unica]
+        elif sugerencias:
+            opciones = ", ".join(str(v) for v in sugerencias)
+            return f"No encontré «{datos.producto}» exacto en esta sucursal. ¿Quisiste decir: {opciones}?"
+        else:
+            return "No encontré productos con ese nombre en esta sucursal."
     if len(variantes) > 10:
         return "Hay más de diez coincidencias. Escribe un nombre más específico."
     filas = existencias_actuales_por_variante(sucursal)
@@ -675,6 +803,233 @@ def proveedores_disponibles(sucursal):
     ).order_by("nombre", "pk")
 
 
+def cierre_diario_finalizado_hoy(sucursal, fecha):
+    return CierreDiario.objects.filter(
+        sucursal=sucursal,
+        fecha=fecha,
+        estado__in=[CierreDiario.Estado.COMPLETADO, CierreDiario.Estado.REVISADO],
+    ).exists()
+
+
+def variantes_controladas_cierre(sucursal):
+    return (
+        VarianteProducto.objects.select_related("producto")
+        .filter(
+            activo=True,
+            producto__activo=True,
+            producto__controlar_inventario=True,
+            producto__empresa_id=sucursal.empresa_id,
+        )
+        .exclude(sucursales_deshabilitadas__sucursal=sucursal)
+        .order_by("producto__nombre", "nombre", "pk")
+    )
+
+
+def contexto_cierre_inventario_para_llm(sucursal):
+    variantes = list(variantes_controladas_cierre(sucursal)[:80])
+    if not variantes:
+        return None
+    return {
+        "variantes_controladas": [
+            {"producto": v.producto.nombre, "variante": v.nombre, "unidad": v.get_unidad_medida_display()}
+            for v in variantes
+        ]
+    }
+
+
+def resolver_variante_cierre(sucursal, item):
+    catalogo = variantes_controladas_cierre(sucursal)
+    if item.variante:
+        exactas = list(catalogo.filter(
+            producto__nombre__iexact=item.producto, nombre__iexact=item.variante,
+        )[:2])
+        if len(exactas) == 1:
+            return exactas[0]
+    else:
+        exactas = list(catalogo.filter(
+            Q(producto__nombre__iexact=item.producto) | Q(nombre__iexact=item.producto),
+        )[:2])
+        if len(exactas) == 1:
+            return exactas[0]
+    texto = f"{item.producto} {item.variante}".strip()
+    terminos = [p for p in texto.split() if len(p) > 2]
+    if not terminos:
+        raise DjangoValidationError(f"No se pudo identificar «{texto}» como variante controlada única.")
+    coincidencia = Q()
+    for termino in terminos:
+        coincidencia &= filtro_nombre(termino, ("producto__nombre", "nombre"))
+    halladas = list(catalogo.filter(coincidencia).distinct()[:3])
+    if not halladas:
+        _, sugerencias = buscar_variante_difusa(catalogo, texto, permitir_auto=False)
+        if sugerencias:
+            opciones = ", ".join(str(v) for v in sugerencias)
+            raise DjangoValidationError(
+                f"No encontré «{texto}» exacto en {sucursal.nombre}. ¿Quisiste decir: {opciones}?"
+            )
+    if len(halladas) != 1:
+        raise DjangoValidationError(
+            f"«{texto}» no coincide con una única variante controlada activa en {sucursal.nombre}."
+        )
+    return halladas[0]
+
+
+def consultar_pendientes_cierre_inventario(usuario, sucursal, datos):
+    hoy = timezone.localdate()
+    existencias = existencia_teorica_diaria(sucursal=sucursal, fecha=hoy)
+    if not existencias:
+        return f"No hay variantes con control de inventario en {sucursal.nombre}."
+    contados = set(
+        InventarioDiario.objects.filter(sucursal=sucursal, fecha=hoy)
+        .values_list("variante_id", flat=True)
+    )
+    pendientes = [e for e in existencias if e["variante"].pk not in contados]
+    lineas = [
+        f"Cierre de inventario — {sucursal.nombre} ({hoy.isoformat()})",
+        f"Contados hoy: {len(existencias) - len(pendientes)} de {len(existencias)}",
+    ]
+    if cierre_diario_finalizado_hoy(sucursal, hoy):
+        lineas.append("El cierre diario ya fue finalizado; no se pueden modificar conteos.")
+        return "\n".join(lineas)
+    if not pendientes:
+        lineas.append("Todas las variantes controladas ya tienen conteo registrado hoy.")
+        return "\n".join(lineas)
+    lineas.append("Pendientes de contar:")
+    for item in pendientes[:20]:
+        v = item["variante"]
+        teorico = item["cantidad_teorica"]
+        txt = "sin base" if teorico is None else f"{teorico} {v.get_unidad_medida_display()}"
+        lineas.append(f"• {v} (teórico: {txt})")
+    if len(pendientes) > 20:
+        lineas.append(f"…y {len(pendientes) - 20} más.")
+    return "\n".join(lineas)
+
+
+def preparar_cierre_inventario_lote(usuario, sucursal, datos):
+    hoy = timezone.localdate()
+    if cierre_diario_finalizado_hoy(sucursal, hoy):
+        raise DjangoValidationError(
+            "El cierre diario ya fue finalizado. No puedes modificar el inventario."
+        )
+    resueltos = []
+    vistos = set()
+    for indice, item in enumerate(datos.conteos, start=1):
+        try:
+            variante = resolver_variante_cierre(sucursal, item)
+        except DjangoValidationError as exc:
+            raise DjangoValidationError(f"Conteo #{indice}: {exc.messages[0]}")
+        if variante.pk in vistos:
+            raise DjangoValidationError(
+                f"La variante «{variante}» aparece repetida en la lista. Consolídala en una sola línea."
+            )
+        vistos.add(variante.pk)
+        resueltos.append(ItemConteoInventario(
+            producto=variante.producto.nombre,
+            variante=variante.nombre,
+            cantidad_fisica=item.cantidad_fisica,
+        ))
+    return RegistroCierreInventarioLote(conteos=resueltos)
+
+
+def ejecutar_cierre_inventario_lote(usuario, sucursal, datos):
+    hoy = timezone.localdate()
+    if cierre_diario_finalizado_hoy(sucursal, hoy):
+        raise DjangoValidationError(
+            "El cierre diario ya fue finalizado. No puedes modificar el inventario."
+        )
+    existencias = existencia_teorica_diaria(sucursal=sucursal, fecha=hoy)
+    por_id = {item["variante"].pk: item for item in existencias}
+    lineas = []
+    for conteo in datos.conteos:
+        variante = resolver_variante_cierre(sucursal, conteo)
+        info = por_id.get(variante.pk, {})
+        teorico = info.get("cantidad_teorica")
+        consumo = info.get("consumo_teorico")
+        InventarioDiario.objects.update_or_create(
+            sucursal=sucursal,
+            fecha=hoy,
+            variante=variante,
+            defaults={
+                "cantidad": conteo.cantidad_fisica,
+                "cantidad_teorica": teorico,
+                "consumo_teorico": consumo,
+                "usuario": usuario,
+            },
+        )
+        unidad = variante.get_unidad_medida_display()
+        if teorico is not None:
+            dif = conteo.cantidad_fisica - teorico
+            lineas.append(f"• {variante}: físico {conteo.cantidad_fisica} {unidad} (dif: {dif:+} {unidad})")
+        else:
+            lineas.append(f"• {variante}: físico {conteo.cantidad_fisica} {unidad}")
+    contados_total = InventarioDiario.objects.filter(sucursal=sucursal, fecha=hoy).count()
+    faltantes = max(len(existencias) - contados_total, 0)
+    resumen = (
+        f"Cierre de inventario registrado ({len(lineas)} variantes) en {sucursal.nombre}:\n"
+        + "\n".join(lineas)
+    )
+    if faltantes:
+        resumen += f"\nAún faltan {faltantes} variante(s) por contar hoy."
+    else:
+        resumen += "\nTodas las variantes controladas de hoy quedaron contadas."
+    return resumen
+
+
+def consultar_estado_cierre_caja(usuario, sucursal, datos):
+    hoy = timezone.localdate()
+    if hoy < fecha_transicion_cortes():
+        return f"El flujo de cortes de caja aún no está activo para {sucursal.nombre}."
+    resumen = resumen_pendiente_corte(sucursal=sucursal, fecha=hoy)
+    cortes = list(CorteCaja.objects.filter(sucursal=sucursal, fecha=hoy).order_by("pk"))
+    lineas = [
+        f"Estado de cierre de caja — {sucursal.nombre} ({hoy.isoformat()})",
+        f"Cortes registrados hoy: {len(cortes)}",
+        f"Ventas pendientes de corte: {resumen['numero_ventas']}",
+    ]
+    if resumen["numero_ventas"] > 0:
+        lineas.extend([
+            f"Total pendiente: ${resumen['total']:.2f} (Efectivo: ${resumen['efectivo']:.2f} · "
+            f"Tarjeta: ${resumen['tarjeta']:.2f} · Otro: ${resumen['otro']:.2f})",
+            f"Fondo de cambio: ${resumen['fondo_cambio']:.2f}",
+            f"Efectivo esperado en caja: ${resumen['efectivo_esperado']:.2f}",
+            "Para registrar el corte escribe: «Cierre de caja, conté $[monto]».",
+        ])
+    else:
+        lineas.append("No hay ventas pendientes de corte en este momento.")
+    return "\n".join(lineas)
+
+
+def preparar_corte_caja(usuario, sucursal, datos):
+    hoy = timezone.localdate()
+    if hoy < fecha_transicion_cortes():
+        raise DjangoValidationError("El flujo de cortes de caja aún no está activo.")
+    resumen = resumen_pendiente_corte(sucursal=sucursal, fecha=hoy)
+    if resumen["numero_ventas"] == 0:
+        raise DjangoValidationError("No hay ventas pendientes de corte en esta sucursal.")
+    return datos
+
+
+def ejecutar_corte_caja(usuario, sucursal, datos):
+    hoy = timezone.localdate()
+    corte = generar_corte_caja(
+        sucursal=sucursal,
+        usuario=usuario,
+        fecha=hoy,
+        fecha_transicion=fecha_transicion_cortes(),
+        efectivo_contado=datos.efectivo_contado,
+    )
+    if corte is None:
+        raise DjangoValidationError("No hay ventas pendientes de corte en esta sucursal.")
+    esperado = corte.efectivo + corte.fondo_cambio
+    diferencia = datos.efectivo_contado - esperado
+    retiro = max(datos.efectivo_contado - corte.fondo_cambio, Decimal("0.00"))
+    etiqueta_dif = "exacto" if diferencia == 0 else ("sobrante" if diferencia > 0 else "faltante")
+    return (
+        f"Corte de caja registrado (#{corte.pk}) en {sucursal.nombre}:\n"
+        f"Efectivo esperado: ${esperado:.2f} · Contado: ${datos.efectivo_contado:.2f}\n"
+        f"Diferencia: ${diferencia:.2f} ({etiqueta_dif}) · Efectivo a retirar: ${retiro:.2f}."
+    )
+
+
 def preparar_servicio_recurrente(usuario, sucursal, datos):
     categoria = resolver_categoria_gasto(sucursal, datos.categoria)
     servicio = ServicioRecurrente(
@@ -973,6 +1328,25 @@ def resumen_operacion(op, sucursal):
                 f"Ya existe un servicio activo llamado «{args.get('nombre', '')}» en {sucursal.nombre}.",
             ))
         return filas
+    if op.herramienta == "registrar_corte_caja":
+        hoy = timezone.localdate()
+        resumen = resumen_pendiente_corte(sucursal=sucursal, fecha=hoy)
+        contado = Decimal(str(args.get("efectivo_contado", "0")))
+        esperado = resumen["efectivo_esperado"]
+        diferencia = contado - esperado
+        retiro = max(contado - resumen["fondo_cambio"], Decimal("0.00"))
+        etiqueta_dif = "exacto" if diferencia == 0 else ("sobrante" if diferencia > 0 else "faltante")
+        return [
+            ("Acción", "Corte de caja manual"),
+            ("Sucursal / Fecha", f"{sucursal.nombre} · {hoy.isoformat()}"),
+            ("Ventas a cortar", str(resumen["numero_ventas"])),
+            ("Efectivo en ventas", f"${resumen['efectivo']:.2f}"),
+            ("Fondo de cambio", f"${resumen['fondo_cambio']:.2f}"),
+            ("Efectivo esperado en caja", f"${esperado:.2f}"),
+            ("Efectivo contado", f"${contado:.2f}"),
+            ("Diferencia", f"${diferencia:.2f} ({etiqueta_dif})"),
+            ("Efectivo a retirar", f"${retiro:.2f}"),
+        ]
     return [(campo, valor) for campo, valor in args.items()]
 
 
@@ -1096,5 +1470,28 @@ HERRAMIENTAS = {
         "si no es mensual exige fecha_primer_vencimiento (YYYY-MM-DD).",
         RegistroServicioRecurrente, registrar_servicio_recurrente_agente, ("finanzas",),
         escritura=True, preparar=preparar_servicio_recurrente,
+    ),
+    "consultar_estado_cierre_caja": Herramienta(
+        "Consulta el estado del cierre/corte de caja del día en la sucursal activa: "
+        "ventas pendientes, efectivo esperado, tarjeta, fondo de cambio y cortes realizados.",
+        ConsultaCierreCaja, consultar_estado_cierre_caja, ("ventas", "supervisor", "administracion"),
+    ),
+    "registrar_corte_caja": Herramienta(
+        "Registra un corte de caja manual para las ventas pendientes del día en la sucursal activa; "
+        "requiere confirmación. Exige efectivo_contado (>= 0).",
+        RegistroCorteCaja, ejecutar_corte_caja, ("ventas", "supervisor", "administracion"),
+        escritura=True, preparar=preparar_corte_caja,
+    ),
+    "consultar_pendientes_cierre_inventario": Herramienta(
+        "Consulta qué variantes controladas faltan por contar en el cierre de inventario de hoy en la sucursal activa.",
+        ConsultaCierreInventario, consultar_pendientes_cierre_inventario,
+        ("ventas", "inventario", "supervisor", "administracion"),
+    ),
+    "registrar_cierre_inventario_lote": Herramienta(
+        "Registra el conteo físico de cierre de inventario de hoy (1 a 50 variantes en una sola operación) "
+        "en la sucursal activa; requiere confirmación con tabla de diferencias.",
+        RegistroCierreInventarioLote, ejecutar_cierre_inventario_lote,
+        ("ventas", "inventario", "supervisor", "administracion"),
+        escritura=True, preparar=preparar_cierre_inventario_lote,
     ),
 }

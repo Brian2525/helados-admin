@@ -19,6 +19,8 @@ from apps.sucursales.acceso import empresa_activa
 from .herramientas import (
     HERRAMIENTAS, categorias_gasto_disponibles, referencia_operacion, resumen_operacion,
 )
+from apps.inventario.models import VarianteProducto
+from apps.inventario.services import existencia_teorica_diaria
 from .services import Estado, procesar
 
 
@@ -30,6 +32,8 @@ HERRAMIENTAS_MODO = {
     "gastos": {"registrar_gastos_lote", "registrar_gasto", "listar_categorias_gasto"},
     "cuentas_por_pagar": {"registrar_cuenta_por_pagar", "listar_cuentas_por_pagar"},
     "servicios": {"registrar_servicio_recurrente"},
+    "cierre_caja": {"consultar_estado_cierre_caja", "registrar_corte_caja"},
+    "cierre_inventario": {"consultar_pendientes_cierre_inventario", "registrar_cierre_inventario_lote"},
     "caja_chica": {"registrar_gasto_caja_chica"},
     "inventario": {
         "listar_productos", "consultar_existencias", "listar_variantes",
@@ -68,6 +72,18 @@ def modos_disponibles(disponibles):
             "servicios",
             "Servicios recurrentes",
             "Ej.: Servicio Internet mensual, categoría Telecomunicaciones, $600, día de pago 15",
+        ))
+    if set(disponibles) & HERRAMIENTAS_MODO["cierre_caja"]:
+        opciones.append((
+            "cierre_caja",
+            "Cierre de caja",
+            "Ej.: ¿Cómo va el cierre de caja? o Cierre de caja, conté $4250 en efectivo",
+        ))
+    if set(disponibles) & HERRAMIENTAS_MODO["cierre_inventario"]:
+        opciones.append((
+            "cierre_inventario",
+            "Cierre de inventario",
+            "Ej.: ¿Qué falta por contar hoy? o pega conteos: Mordiscon vainilla 12, Barquillos 8",
         ))
     if set(disponibles) & HERRAMIENTAS_MODO["inventario"]:
         placeholder_inv = (
@@ -211,6 +227,35 @@ class ChatView(LoginRequiredMixin, SucursalPermissionMixin, SucursalActivaMixin,
                     contexto["categorias_gasto"] = list(
                         categorias_gasto_disponibles(sucursal).order_by("nombre", "pk")
                     )
+                elif op.herramienta == "registrar_cierre_inventario_lote":
+                    hoy = timezone.localdate()
+                    existencias = {
+                        item["variante"].pk: item
+                        for item in existencia_teorica_diaria(sucursal=sucursal, fecha=hoy)
+                    }
+                    variantes_map = {
+                        (v.producto.nombre.casefold(), v.nombre.casefold()): v
+                        for v in VarianteProducto.objects.select_related("producto").filter(
+                            activo=True, producto__activo=True,
+                            producto__controlar_inventario=True,
+                            producto__empresa_id=sucursal.empresa_id,
+                        ).exclude(sucursales_deshabilitadas__sucursal=sucursal)
+                    }
+                    filas_cierre = []
+                    for conteo in op.argumentos.get("conteos") or []:
+                        v = variantes_map.get((conteo["producto"].casefold(), conteo["variante"].casefold()))
+                        fisico = Decimal(str(conteo["cantidad_fisica"]))
+                        teorico = existencias.get(v.pk, {}).get("cantidad_teorica") if v else None
+                        unidad = v.get_unidad_medida_display() if v else ""
+                        diferencia = (fisico - teorico) if teorico is not None else None
+                        filas_cierre.append({
+                            "etiqueta": str(v) if v else f"{conteo['producto']} - {conteo['variante']}",
+                            "unidad": unidad,
+                            "teorico": teorico,
+                            "fisico": fisico,
+                            "diferencia": diferencia,
+                        })
+                    contexto["lote_cierre"] = filas_cierre
                 else:
                     contexto["resumen"] = resumen_operacion(op, sucursal)
             elif op.estado == Estado.ERROR:

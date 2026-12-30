@@ -15,7 +15,9 @@ from pydantic import ValidationError
 from apps.core.models import OperacionAgente
 from apps.sucursales.models import Sucursal
 from .herramientas import (
-    HERRAMIENTAS, categorias_gasto_disponibles, contexto_cxp_para_llm, contexto_gastos_para_llm,
+    HERRAMIENTAS, categorias_gasto_disponibles,
+    contexto_catalogo_inventario_para_llm, contexto_cierre_inventario_para_llm,
+    contexto_cxp_para_llm, contexto_gastos_para_llm,
 )
 
 Estado = OperacionAgente.Estado
@@ -153,6 +155,10 @@ def proponer(mensaje, disponibles, referencia=None, contexto_gastos=None):
         "Si el usuario pide registrar un pendiente o cuenta por pagar, usa registrar_cuenta_por_pagar (sin ejecutar pago); "
         "exige proveedor, categoría, concepto, monto_total y fecha_vencimiento (YYYY-MM-DD). "
         "Si el usuario pide registrar un servicio recurrente, usa registrar_servicio_recurrente con nombre, categoría, monto_estimado y dia_pago (1-31). "
+        "Si el usuario consulta cómo va el cierre/corte de caja, usa consultar_estado_cierre_caja. "
+        "Si el usuario indica cuánto efectivo contó para cerrar/cortar caja, usa registrar_corte_caja con efectivo_contado. "
+        "Si el usuario pregunta qué falta por contar en el cierre de inventario, usa consultar_pendientes_cierre_inventario. "
+        "Si el usuario envía conteos físicos para cerrar inventario, usa registrar_cierre_inventario_lote en una sola llamada. "
         "Nunca autorices inventarios iniciales. "
         "Para registrar un gasto exige monto, concepto/descripción "
         "y categoría explícitos (fecha opcional YYYY-MM-DD); no inventes datos ni registres pagos. "
@@ -161,6 +167,8 @@ def proponer(mensaje, disponibles, referencia=None, contexto_gastos=None):
         "aunque no escriba la palabra 'gasto', usa registrar_gastos_lote en una sola llamada, "
         "clasificando cada concepto en la categoría disponible más adecuada según los "
         "ejemplos recientes de la empresa. Nunca uses listar_productos para listas con montos o compras. "
+        "Cuando exista catalogo_inventario en el contexto, usa los nombres exactos de producto y variante "
+        "aunque el usuario escriba en plural o con un error de dedo (ej. 'copas fiesas' -> 'Copa fiesta' / 'Copa fiesta sencilla'); nunca inventes variantes. "
         "Conserva el nombre completo del producto que "
         "mencione el usuario; no lo reduzcas a una palabra genérica. "
         "Puedes usar la referencia reciente del servidor si el usuario omite el producto "
@@ -283,7 +291,7 @@ def procesar(
             and not ({
                 "registrar_gastos_lote", "registrar_gasto",
                 "registrar_gasto_caja_chica", "registrar_cuenta_por_pagar",
-                "registrar_servicio_recurrente",
+                "registrar_servicio_recurrente", "registrar_corte_caja",
             } & set(disponibles))
         ):
             return error(
@@ -308,6 +316,17 @@ def procesar(
                     cxp = contexto_cxp_para_llm(sucursal)
                     if cxp:
                         contexto_gastos = {**contexto_gastos, **cxp}
+                if "registrar_cierre_inventario_lote" in disponibles:
+                    cierre_inv = contexto_cierre_inventario_para_llm(sucursal)
+                    if cierre_inv:
+                        contexto_gastos = {**(contexto_gastos or {}), **cierre_inv}
+                if {
+                    "recibir_existencias", "preparar_mercancia", "registrar_merma",
+                    "consultar_existencias", "listar_variantes",
+                } & set(disponibles):
+                    cat_inv = contexto_catalogo_inventario_para_llm(sucursal)
+                    if cat_inv:
+                        contexto_gastos = {**(contexto_gastos or {}), **cat_inv}
                 herramientas_llamada = (
                     {"registrar_gastos_lote": disponibles["registrar_gastos_lote"]}
                     if contiene_varios_montos(mensaje) and "registrar_gastos_lote" in disponibles
