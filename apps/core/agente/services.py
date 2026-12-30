@@ -82,6 +82,8 @@ def solicita_alta_producto(mensaje):
 
 def solicita_registro_gasto(mensaje):
     texto = normalizar_texto(mensaje).strip()
+    if "caja chica" in texto:
+        return False
     return bool(
         re.search(
             r"\b(?:registra|registrar|agrega|agregar|anota|anotar|carga|cargar|captura|capturar|guarda|guardar)"
@@ -89,6 +91,10 @@ def solicita_registro_gasto(mensaje):
             texto,
         )
     )
+
+
+def solicita_merma(mensaje):
+    return bool(re.search(r"\bmerma\b", normalizar_texto(mensaje)))
 
 
 def contiene_varios_montos(mensaje):
@@ -135,7 +141,12 @@ def proponer(mensaje, disponibles, referencia=None, contexto_gastos=None):
         "si el usuario pide consultar o modificar otra empresa u otra sucursal, "
         "no llames herramientas. Nunca uses recibir_existencias para establecer, "
         "reemplazar ni autorizar un inventario inicial; el agente no gestiona "
-        "inventarios iniciales. Para registrar un gasto exige monto, concepto/descripción "
+        "inventarios iniciales. "
+        "Si el usuario pide un gasto de caja chica, usa registrar_gasto_caja_chica (NO registrar_gasto). "
+        "Si el usuario pide preparar un producto con receta, usa preparar_mercancia. "
+        "Si el usuario pide registrar una merma y tienes la herramienta registrar_merma, úsala con producto, variante, cantidad y motivo. "
+        "Nunca autorices inventarios iniciales. "
+        "Para registrar un gasto exige monto, concepto/descripción "
         "y categoría explícitos (fecha opcional YYYY-MM-DD); no inventes datos ni registres pagos. "
         "Si el usuario envía 2 o más conceptos con montos o precios en dinero (en una sola línea "
         "o en varias, por ejemplo 'Galletas $2600 Toppings $1400' o 'Barquillos - 7000'), "
@@ -234,6 +245,12 @@ def procesar(
                 f"({sucursal.empresa.nombre} · {sucursal.nombre}). "
                 "Cambia de empresa o sucursal en el panel para revisar otra.",
             )
+        if "registrar_merma" not in disponibles and solicita_merma(mensaje):
+            return error(
+                op,
+                "No tienes permiso para registrar merma. "
+                "Esta acción requiere acceso a Administración.",
+            )
         if "crear_producto_con_existencias" not in disponibles and solicita_alta_producto(mensaje):
             return error(
                 op,
@@ -246,13 +263,24 @@ def procesar(
                 "No tienes permiso para registrar gastos. "
                 "Esta acción requiere acceso a Finanzas.",
             )
+        if (
+            re.search(r"\$\s*\d+", mensaje or "")
+            and "precio" not in normalizar_texto(mensaje)
+            and not ({"registrar_gastos_lote", "registrar_gasto", "registrar_gasto_caja_chica"} & set(disponibles))
+        ):
+            return error(
+                op,
+                "En modo Inventario se registran cantidades de productos (ej. «Recibe 5 unidades de Mordiscon vainilla»), "
+                "no montos en dinero ($). Para registrar una compra o gasto en pesos, elige «Caja chica», «Gastos» o «Automático».",
+            )
         pide_inventario_inicial = menciona_inventario_inicial(mensaje)
         try:
             llamada = seguimiento_cantidad(mensaje, referencia, disponibles)
             if llamada is None:
                 contexto_gastos = (
                     contexto_gastos_para_llm(sucursal)
-                    if "registrar_gastos_lote" in disponibles else None
+                    if {"registrar_gastos_lote", "registrar_gasto", "registrar_gasto_caja_chica"} & set(disponibles)
+                    else None
                 )
                 herramientas_llamada = (
                     {"registrar_gastos_lote": disponibles["registrar_gastos_lote"]}

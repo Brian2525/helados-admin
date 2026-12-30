@@ -14,12 +14,14 @@ from openai import OpenAIError
 from apps.core.agente.herramientas import ConsultaExistencias, HERRAMIENTAS, Herramienta
 from apps.core.agente.services import proponer
 from apps.core.models import OperacionAgente
-from apps.gastos.models import CategoriaGasto, Gasto
+from apps.gastos.models import CajaChica, CategoriaGasto, Gasto
 from apps.inventario.models import (
     InventarioInicialAutorizado, InventarioInicialDetalle, MovimientoInventario,
-    Producto, VarianteProducto,
+    Producto, Receta, RecetaDetalle, VarianteProducto,
 )
-from apps.inventario.services import existencias_actuales_por_variante
+from apps.inventario.services import (
+    existencias_actuales_por_variante, registrar_merma, registrar_preparacion,
+)
 from apps.sucursales.models import Empresa, Sucursal
 
 
@@ -156,6 +158,9 @@ class AgenteTests(TestCase):
         for _ in range(2):
             self.assertContains(self.enviar(token=token), "Recibidas")
         self.assertEqual(MovimientoInventario.objects.filter(variante=variante).count(), 1)
+        self.assertTrue(
+            MovimientoInventario.objects.get(variante=variante).observaciones.startswith("[AURORA]")
+        )
         self.assertEqual(existencias_actuales_por_variante(self.local)[variante.pk]["cantidad_teorica"], Decimal("12.5"))
 
     def test_seguimiento_usa_ultima_variante_en_la_sucursal(self):
@@ -175,6 +180,9 @@ class AgenteTests(TestCase):
         self.assertFalse(MovimientoInventario.objects.filter(variante=variante).exists())
         self.assertContains(self.enviar(token=propuesta.context["confirmacion"]), "Recibidas 13")
         self.assertEqual(MovimientoInventario.objects.filter(variante=variante).count(), 1)
+        self.assertTrue(
+            MovimientoInventario.objects.get(variante=variante).observaciones.startswith("[AURORA]")
+        )
 
     def test_contexto_no_cruza_empresa_ni_sucursal(self):
         self.enviar()
@@ -228,6 +236,9 @@ class AgenteTests(TestCase):
         self.assertEqual(respuesta.context["operacion"].argumentos["variante"], "Mordiscon vainilla")
         self.assertContains(self.enviar(token=respuesta.context["confirmacion"]), "Recibidas 2")
         self.assertEqual(MovimientoInventario.objects.filter(variante=variante).count(), 1)
+        self.assertTrue(
+            MovimientoInventario.objects.get(variante=variante).observaciones.startswith("[AURORA]")
+        )
 
     def test_crear_producto_con_precio_y_existencia(self):
         self.preparar_inventario_inicial()
@@ -246,6 +257,9 @@ class AgenteTests(TestCase):
         variante = VarianteProducto.objects.get(producto__nombre="Paleta")
         self.assertEqual(variante.precio_venta, Decimal("29.50"))
         self.assertEqual(MovimientoInventario.objects.filter(variante=variante).count(), 1)
+        self.assertTrue(
+            MovimientoInventario.objects.get(variante=variante).observaciones.startswith("[AURORA]")
+        )
         self.assertEqual(existencias_actuales_por_variante(self.local)[variante.pk]["cantidad_teorica"], Decimal("3"))
 
     def test_crear_producto_exige_administracion(self):
@@ -475,6 +489,204 @@ class AgenteTests(TestCase):
         self.assertNotIn("listar_productos", herramientas_enviadas)
         self.assertContains(propuesta, "$9350.00")
 
+    def test_vendedor_aurora_caja_chica_preparar_y_bloqueo_merma(self):
+        from django.core.exceptions import PermissionDenied
+
+        self.usuario.perfil.inventario = False
+        self.usuario.perfil.finanzas = False
+        self.usuario.perfil.ventas = True
+        self.usuario.perfil.save()
+
+        # Acceso compacto para popup del POS sin opción de gastos generales
+        respuesta_embed = self.client.get(self.url + "?embed=1")
+        self.assertEqual(respuesta_embed.status_code, 200)
+        self.assertEqual(respuesta_embed.headers.get("X-Frame-Options"), "SAMEORIGIN")
+        self.assertContains(respuesta_embed, "AURORA")
+        self.assertContains(respuesta_embed, "Caja chica")
+        self.assertNotContains(respuesta_embed, "Gastos (uno o varios)")
+
+        # Merma bloqueada tanto en el asistente como en el servicio
+        self.token = respuesta_embed.context["token"]
+        respuesta_merma = self.enviar(mensaje="Registra merma de 2 helados", embed="1")
+        self.assertContains(respuesta_merma, "No tienes permiso para registrar merma")
+        variante_helado = VarianteProducto.objects.get(producto__empresa=self.empresa, producto__nombre="Helado")
+        with self.assertRaises(PermissionDenied):
+            registrar_merma(
+                sucursal=self.local, variante=variante_helado, cantidad=Decimal("1"),
+                usuario=self.usuario, motivo=MovimientoInventario.MotivoMerma.ROTO,
+            )
+
+        # Gasto de caja chica permitido con confirmación
+        CategoriaGasto.objects.create(nombre="Hielo", empresa=self.empresa)
+        caja = CajaChica.objects.create(sucursal=self.local, saldo_actual=Decimal("200.00"))
+        self.token = self.client.get(self.url).context["token"]
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_gasto_caja_chica",
+            arguments='{"categoria":"Hielo","descripcion":"Bolsa hielo","monto":"50.00"}',
+        )
+        propuesta = self.enviar(modo="caja_chica", mensaje="Gasto de caja chica 50 hielo")
+        self.assertContains(propuesta, "Saldo estimado al confirmar")
+        self.assertContains(propuesta, "$150.00")
+        confirmada = self.enviar(token=propuesta.context["confirmacion"])
+        self.assertContains(confirmada, "Gasto de caja chica registrado")
+        caja.refresh_from_db()
+        self.assertEqual(caja.saldo_actual, Decimal("150.00"))
+
+    def test_supervisor_caja_chica_y_preparacion_permisos(self):
+        from django.core.exceptions import PermissionDenied
+
+        self.usuario.perfil.inventario = False
+        self.usuario.perfil.finanzas = False
+        self.usuario.perfil.ventas = False
+        self.usuario.perfil.supervisor = True
+        self.usuario.perfil.save()
+        CategoriaGasto.objects.create(nombre="Limpieza", empresa=self.empresa)
+        CajaChica.objects.create(sucursal=self.local, saldo_actual=Decimal("100.00"))
+        self.assertEqual(self.client.get(reverse("gastos:caja_chica")).status_code, 200)
+
+        # Preparación exige ventas, inventario o supervisor
+        insumo_prod = Producto.objects.create(empresa=self.empresa, nombre="Leche", tipo=Producto.TipoProducto.INSUMO)
+        insumo = VarianteProducto.objects.create(producto=insumo_prod, nombre="Entera")
+        terminado = VarianteProducto.objects.get(producto__empresa=self.empresa, producto__nombre="Helado")
+        receta = Receta.objects.create(
+            variante_vendida=terminado, momento_consumo=Receta.MomentoConsumo.PREPARACION, activa=True,
+        )
+        RecetaDetalle.objects.create(receta=receta, insumo=insumo, cantidad=Decimal("1.0000"))
+
+        self.token = self.client.get(self.url).context["token"]
+        self.proponer.return_value = SimpleNamespace(
+            name="preparar_mercancia",
+            arguments='{"producto":"Helado","variante":"Sabor Centro","cantidad":"2"}',
+        )
+        propuesta = self.enviar(modo="inventario", mensaje="Prepara 2 de Helado Sabor Centro")
+        self.assertContains(propuesta, "Preparación de mercancía")
+        self.assertContains(self.enviar(token=propuesta.context["confirmacion"]), "Preparación registrada")
+
+        # Usuario sin ventas/inventario/supervisor no puede preparar
+        sin_permiso = User.objects.create_user("solo_finanzas")
+        sin_permiso.perfil.finanzas = True
+        sin_permiso.perfil.save()
+        self.local.usuarios.add(sin_permiso)
+        with self.assertRaises(PermissionDenied):
+            registrar_preparacion(
+                sucursal=self.local, variante=terminado, cantidad=Decimal("1"), usuario=sin_permiso,
+            )
+
+    def test_pos_muestra_aurora_en_lugar_de_atajos_para_ventas(self):
+        self.usuario.perfil.inventario = False
+        self.usuario.perfil.ventas = True
+        self.usuario.perfil.save()
+        respuesta = self.client.get(reverse("ventas:pos_nueva_venta"))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, 'id="btn-abrir-aurora"')
+        self.assertContains(respuesta, 'id="modal-aurora"')
+        self.assertNotContains(respuesta, 'id="atajos-pos"')
+
+    def test_modo_inventario_rechaza_monto_en_pesos_con_mensaje_claro(self):
+        self.usuario.perfil.inventario = False
+        self.usuario.perfil.ventas = True
+        self.usuario.perfil.save()
+        respuesta = self.enviar(modo="inventario", mensaje="Compra barquillo $800")
+        self.assertContains(respuesta, "no montos en dinero ($)")
+        self.assertNotContains(respuesta, "Productos disponibles")
+        self.proponer.assert_not_called()
+
+    def test_recibir_existencias_advierte_posible_duplicado_hoy(self):
+        variante = self.preparar_inventario_inicial()
+        MovimientoInventario.objects.create(
+            sucursal=self.local, variante=variante,
+            tipo=MovimientoInventario.TipoMovimiento.COMPRA,
+            cantidad=Decimal("5.0000"), usuario=self.usuario,
+            fecha_hora=timezone.now(),
+        )
+        self.proponer.return_value = SimpleNamespace(
+            name="recibir_existencias",
+            arguments='{"producto":"Helado","variante":"Sabor Centro","cantidad":"5"}',
+        )
+        propuesta = self.enviar(mensaje="Recibe 5 de Helado Sabor Centro")
+        self.assertContains(propuesta, "Aviso de posible duplicado")
+        self.assertContains(propuesta, "Posible duplicado")
+        self.assertContains(propuesta, "Confirmar operación")
+
+    def test_preparar_mercancia_bloquea_si_falta_insumo(self):
+        corte = InventarioInicialAutorizado.objects.create(
+            sucursal=self.local, usuario=self.usuario,
+            estado=InventarioInicialAutorizado.Estado.AUTORIZADO,
+            fecha_corte=timezone.now() - timezone.timedelta(minutes=5),
+        )
+        insumo_prod = Producto.objects.create(
+            empresa=self.empresa, nombre="Copa fiesta vacia",
+            tipo=Producto.TipoProducto.INSUMO, controlar_inventario=True,
+        )
+        insumo = VarianteProducto.objects.create(producto=insumo_prod, nombre="Estándar")
+        InventarioInicialDetalle.objects.create(inventario=corte, variante=insumo, cantidad=Decimal("4"))
+        terminado = VarianteProducto.objects.get(producto__empresa=self.empresa, producto__nombre="Helado")
+        receta = Receta.objects.create(
+            variante_vendida=terminado, momento_consumo=Receta.MomentoConsumo.PREPARACION, activa=True,
+        )
+        RecetaDetalle.objects.create(receta=receta, insumo=insumo, cantidad=Decimal("1.0000"))
+
+        self.proponer.return_value = SimpleNamespace(
+            name="preparar_mercancia",
+            arguments='{"producto":"Helado","variante":"Sabor Centro","cantidad":"10"}',
+        )
+        respuesta = self.enviar(modo="inventario", mensaje="Prepara 10 de Helado Sabor Centro")
+        self.assertContains(respuesta, "No hay suficiente existencia para preparar")
+        self.assertContains(respuesta, "Copa fiesta vacia")
+        self.assertContains(respuesta, "Registra primero la llegada de material")
+        self.assertNotIn("confirmacion", respuesta.context)
+        self.assertFalse(MovimientoInventario.objects.exists())
+
+    def test_gasto_caja_chica_advierte_posible_duplicado_hoy(self):
+        self.usuario.perfil.inventario = False
+        self.usuario.perfil.ventas = True
+        self.usuario.perfil.save()
+        categoria = CategoriaGasto.objects.create(nombre="Hielo", empresa=self.empresa)
+        CajaChica.objects.create(sucursal=self.local, saldo_actual=Decimal("200.00"))
+        Gasto.objects.create(
+            sucursal=self.local, categoria=categoria, descripcion="Bolsa hielo",
+            monto=Decimal("50.00"), origen_fondos=Gasto.OrigenFondos.CAJA_CHICA,
+            usuario=self.usuario, fecha=timezone.localdate(),
+        )
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_gasto_caja_chica",
+            arguments='{"categoria":"Hielo","descripcion":"Hielo","monto":"50.00"}',
+        )
+        propuesta = self.enviar(modo="caja_chica", mensaje="Gasto de caja chica $50 hielo")
+        self.assertContains(propuesta, "Aviso de posible duplicado")
+        self.assertContains(propuesta, "Posible duplicado")
+        self.assertContains(propuesta, "Confirmar operación")
+
+    def test_registrar_merma_en_aurora_solo_administracion(self):
+        variante = self.preparar_inventario_inicial()
+        # Con solo inventario (sin administración) debe bloquear merma
+        respuesta = self.enviar(modo="inventario", mensaje="Registra merma de 2 Helado Sabor Centro por roto")
+        self.assertContains(respuesta, "No tienes permiso para registrar merma")
+        self.assertContains(respuesta, "Administración")
+        self.proponer.assert_not_called()
+
+        # Con administración sí permite con confirmación y descuenta existencia
+        self.usuario.perfil.administracion = True
+        self.usuario.perfil.save()
+        self.token = self.client.get(self.url).context["token"]
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_merma",
+            arguments='{"producto":"Helado","variante":"Sabor Centro","cantidad":"2","motivo":"roto"}',
+        )
+        propuesta = self.enviar(modo="inventario", mensaje="Registra merma de 2 Helado Sabor Centro por roto")
+        self.assertContains(propuesta, "Registro de merma")
+        self.assertContains(propuesta, "Saldo estimado tras merma")
+        confirmada = self.enviar(token=propuesta.context["confirmacion"])
+        self.assertContains(confirmada, "Merma registrada")
+        self.assertEqual(
+            existencias_actuales_por_variante(self.local)[variante.pk]["cantidad_teorica"],
+            Decimal("8"),
+        )
+        self.assertTrue(
+            MovimientoInventario.objects.get(variante=variante, tipo=MovimientoInventario.TipoMovimiento.MERMA)
+            .observaciones.startswith("[AURORA]")
+        )
+
     def test_crear_producto_pide_precio_faltante(self):
         self.usuario.perfil.administracion = True
         self.usuario.perfil.save()
@@ -568,6 +780,9 @@ class AgenteTests(TestCase):
         self.assertContains(confirmada, "Saldo anterior:")
         self.assertContains(confirmada, "Nuevo saldo:")
         self.assertEqual(MovimientoInventario.objects.filter(variante=variante).count(), 1)
+        self.assertTrue(
+            MovimientoInventario.objects.get(variante=variante).observaciones.startswith("[AURORA]")
+        )
 
     def test_recibir_existencias_no_cruza_empresas(self):
         self.preparar_inventario_inicial()

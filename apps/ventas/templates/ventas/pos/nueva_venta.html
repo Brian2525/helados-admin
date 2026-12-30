@@ -1154,15 +1154,168 @@ document.addEventListener("DOMContentLoaded", function () {
 </script>
 
 <div class="h-24"></div>
-<details id="atajos-pos" class="fixed bottom-24 right-4 z-50">
-    <summary class="flex min-h-12 cursor-pointer list-none items-center rounded-full bg-slate-800 px-5 font-semibold text-white shadow-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-800 [&::-webkit-details-marker]:hidden">Atajos</summary>
-    <nav aria-label="Atajos de venta" class="absolute bottom-16 right-0 w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
-        <a class="flex items-center gap-3 rounded-lg px-3 py-3 hover:bg-slate-100" href="{% url 'inventario:recepcion_list' %}"><span aria-hidden="true">📦</span><span>Agregar mercancía</span></a>
-        <a class="flex items-center gap-3 rounded-lg px-3 py-3 hover:bg-slate-100" href="{% url 'ventas:cierre_diario_flow' %}"><span aria-hidden="true">📋</span><span>Cierre diario</span></a>
-        <a class="flex items-center gap-3 rounded-lg px-3 py-3 hover:bg-slate-100" href="{% url 'gastos:caja_chica' %}"><span aria-hidden="true">💰</span><span>Caja chica</span></a>
-        <button type="button" onclick="document.getElementById('atajos-pos').open = false; abrirFeedback()" class="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left hover:bg-slate-100"><span aria-hidden="true">🐛</span><span>Reportar problema</span></button>
-    </nav>
-</details>
+{% if request.user.is_superuser or request.user.perfil.ventas or request.user.perfil.supervisor %}
+<button type="button" id="btn-abrir-aurora"
+        onclick="abrirAurora()"
+        class="fixed bottom-24 right-4 z-50 inline-flex min-h-12 items-center gap-2 rounded-full bg-sky-700 px-5 text-sm font-semibold text-white shadow-lg transition hover:bg-sky-800 touch-manipulation focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">
+    <svg viewBox="0 0 24 24" class="h-5 w-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 3l1.9 5.8a2 2 0 001.3 1.3L21 12l-5.8 1.9a2 2 0 00-1.3 1.3L12 21l-1.9-5.8a2 2 0 00-1.3-1.3L3 12l5.8-1.9a2 2 0 001.3-1.3L12 3z" />
+    </svg>
+    <span>AURORA</span>
+</button>
+
+<div id="modal-aurora" role="dialog" aria-modal="true" aria-labelledby="titulo-aurora"
+     class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-2 sm:p-4">
+    <div class="flex h-[90vh] w-[96vw] max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+        <header class="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-3">
+            <div>
+                <h2 id="titulo-aurora" class="text-base font-bold text-slate-900">AURORA — Asistente</h2>
+                <p id="aurora-estado" class="text-xs text-slate-600">Listo para ayudarte con tus movimientos.</p>
+            </div>
+            <button type="button" onclick="cerrarAurora()" aria-label="Cerrar AURORA"
+                    class="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">
+                <svg viewBox="0 0 24 24" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+            </button>
+        </header>
+
+        <div id="aurora-borrador-banner" class="hidden border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-900">
+            <p class="font-medium">Tienes un borrador guardado mientras estabas sin conexión:</p>
+            <p id="aurora-borrador-texto" class="mt-1 whitespace-pre-wrap rounded border border-amber-200 bg-white p-2 text-slate-800"></p>
+            <div class="mt-2 flex flex-wrap gap-2">
+                <button type="button" onclick="copiarBorradorAurora()"
+                        class="rounded-lg bg-sky-700 px-3 py-1.5 font-semibold text-white hover:bg-sky-800">
+                    Copiar para enviar
+                </button>
+                <button type="button" onclick="descartarBorradorAurora()"
+                        class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50">
+                    Descartar borrador
+                </button>
+            </div>
+        </div>
+
+        <iframe id="aurora-iframe" title="AURORA" data-src="{% url 'agente' %}?embed=1"
+                class="min-h-0 w-full flex-1 border-0 bg-slate-100"></iframe>
+
+        <div id="aurora-offline" class="hidden space-y-3 p-4">
+            <p role="alert" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                Sin conexión. Escribe tu instrucción aquí para guardarla como borrador; <strong>no se enviará automáticamente</strong> hasta que regrese el internet y la confirmes.
+            </p>
+            <label for="aurora-borrador-input" class="block text-sm font-medium text-slate-700">Borrador de instrucción</label>
+            <textarea id="aurora-borrador-input" rows="4" maxlength="2000"
+                      placeholder="Ej.: Recibe 5 cajas de barquillos o gasto de caja chica $120 hielo"
+                      class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20"></textarea>
+            <div class="flex flex-wrap items-center gap-3">
+                <button type="button" onclick="guardarBorradorAurora()"
+                        class="inline-flex min-h-11 items-center justify-center rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800">
+                    Guardar borrador
+                </button>
+                <button type="button" onclick="descartarBorradorAurora()"
+                        class="inline-flex min-h-11 items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+                    Borrar borrador
+                </button>
+                <span id="aurora-borrador-aviso" role="status" class="text-xs font-medium text-emerald-700"></span>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(() => {
+    const claveBorrador = "aurora_borrador:{{ request.user.pk }}:{{ request.sucursal_activa.empresa_id }}:{{ request.sucursal_activa.pk }}";
+    const modal = document.getElementById("modal-aurora");
+    const boton = document.getElementById("btn-abrir-aurora");
+    const iframe = document.getElementById("aurora-iframe");
+    const offline = document.getElementById("aurora-offline");
+    const estado = document.getElementById("aurora-estado");
+    const input = document.getElementById("aurora-borrador-input");
+    const aviso = document.getElementById("aurora-borrador-aviso");
+    const banner = document.getElementById("aurora-borrador-banner");
+    const bannerTexto = document.getElementById("aurora-borrador-texto");
+
+    function leerBorrador() {
+        try { return localStorage.getItem(claveBorrador) || ""; } catch (_) { return ""; }
+    }
+
+    function actualizarVistaAurora() {
+        const borrador = leerBorrador().trim();
+        if (navigator.onLine) {
+            offline.classList.add("hidden");
+            iframe.classList.remove("hidden");
+            estado.textContent = "Conectado — todas las escrituras requieren tu confirmación.";
+            if (!iframe.src) iframe.src = iframe.dataset.src;
+            if (borrador) {
+                bannerTexto.textContent = borrador;
+                banner.classList.remove("hidden");
+            } else {
+                banner.classList.add("hidden");
+            }
+        } else {
+            iframe.classList.add("hidden");
+            banner.classList.add("hidden");
+            offline.classList.remove("hidden");
+            estado.textContent = "Sin conexión — modo borrador local.";
+            input.value = borrador;
+            aviso.textContent = borrador ? "Borrador guardado en este dispositivo." : "";
+        }
+    }
+
+    window.abrirAurora = function () {
+        actualizarVistaAurora();
+        modal.classList.remove("hidden");
+        modal.classList.add("flex");
+    };
+
+    window.cerrarAurora = function () {
+        modal.classList.add("hidden");
+        modal.classList.remove("flex");
+        boton.focus();
+    };
+
+    window.guardarBorradorAurora = function () {
+        const texto = input.value.trim();
+        if (!texto) {
+            aviso.textContent = "Escribe una instrucción primero.";
+            return;
+        }
+        try {
+            localStorage.setItem(claveBorrador, texto);
+            aviso.textContent = "Borrador guardado. No se enviará hasta que vuelva el internet.";
+        } catch (_) {
+            aviso.textContent = "No se pudo guardar el borrador en este dispositivo.";
+        }
+    };
+
+    window.descartarBorradorAurora = function () {
+        try { localStorage.removeItem(claveBorrador); } catch (_) {}
+        input.value = "";
+        aviso.textContent = "";
+        banner.classList.add("hidden");
+    };
+
+    window.copiarBorradorAurora = function () {
+        const borrador = leerBorrador().trim();
+        if (!borrador) return;
+        try {
+            const doc = iframe.contentDocument || iframe.contentWindow.document;
+            const campo = doc && doc.getElementById("mensaje");
+            if (campo) {
+                campo.value = borrador;
+                campo.focus();
+                return;
+            }
+        } catch (_) {}
+        if (navigator.clipboard) navigator.clipboard.writeText(borrador).catch(() => {});
+    };
+
+    modal.addEventListener("click", (e) => { if (e.target === modal) cerrarAurora(); });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !modal.classList.contains("hidden")) cerrarAurora(); });
+    window.addEventListener("online", () => { if (!modal.classList.contains("hidden")) actualizarVistaAurora(); });
+    window.addEventListener("offline", () => { if (!modal.classList.contains("hidden")) actualizarVistaAurora(); });
+})();
+</script>
+{% endif %}
 {% include "feedback/modal.html" %}
 <script>{% include "feedback/feedback_modal.js" %}</script>
 {% include "ventas/pos/_nav_pos.html" %}

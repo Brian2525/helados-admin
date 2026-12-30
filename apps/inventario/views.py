@@ -937,9 +937,10 @@ class PreparacionCreateView(
     LoginRequiredMixin,
     SucursalPermissionMixin,
     SucursalActivaMixin,
+    PermisoOperacionSucursalMixin,
     FormView,
 ):
-
+    modulos_operacion = ("ventas", "inventario", "supervisor")
     template_name = "inventario/preparacion_form.html"
     form_class = PreparacionForm
 
@@ -1008,9 +1009,10 @@ class PreparacionListView(
     LoginRequiredMixin,
     SucursalPermissionMixin,
     SucursalActivaMixin,
+    PermisoOperacionSucursalMixin,
     TemplateView,
 ):
-
+    modulos_operacion = ("ventas", "inventario", "supervisor")
     template_name = "inventario/preparacion_list.html"
 
     def get_context_data(self, **kwargs):
@@ -1133,8 +1135,9 @@ class RecepcionMercanciaListView(PermisoOperacionSucursalMixin, MovimientoInvent
     modulos_operacion = ("ventas", "inventario", "supervisor")
 
 
-class MermaListView(MovimientoInventarioCatalogoView):
+class MermaListView(PermisoOperacionSucursalMixin, MovimientoInventarioCatalogoView):
     template_name = "inventario/merma_list.html"
+    modulos_operacion = ("administracion",)
 
 
 class MovimientoInventarioConSaldoView(
@@ -1201,11 +1204,12 @@ class RecepcionMercanciaCreateView(PermisoOperacionSucursalMixin, MovimientoInve
         return self.confirmar_movimiento(movimiento)
 
 
-class MermaCreateView(MovimientoInventarioConSaldoView):
+class MermaCreateView(PermisoOperacionSucursalMixin, MovimientoInventarioConSaldoView):
     template_name = "inventario/merma_form.html"
     form_class = MermaForm
     success_url = "inventario:merma_list"
     mensaje_movimiento = "Se registró una merma de {cantidad} de {variante}."
+    modulos_operacion = ("administracion",)
 
     def form_valid(self, form):
         movimiento = registrar_merma(
@@ -1831,14 +1835,11 @@ class InventarioInicialPOSView(
     LoginRequiredMixin,
     SucursalPermissionMixin,
     SucursalActivaMixin,
+    PermisoOperacionSucursalMixin,
     View,
 ):
     template_name = "inventario/pos/inventario_inicial.html"
-
-    def dispatch(self, request, *args, **kwargs):
-        if request.user.is_authenticated and not request.user.is_superuser:
-            raise PermissionDenied("Sólo un superusuario puede autorizar el inventario inicial.")
-        return super().dispatch(request, *args, **kwargs)
+    modulos_operacion = ("supervisor", "administracion")
 
     def get_variantes(self):
         qs = (
@@ -1876,6 +1877,7 @@ class InventarioInicialPOSView(
         ).exists()
 
     def get(self, request, *args, **kwargs):
+        self.validar_operacion(request)
         sucursal = request.sucursal_activa
         autorizacion = self.get_autorizacion(sucursal)
         variantes = self.get_variantes()
@@ -1890,6 +1892,7 @@ class InventarioInicialPOSView(
         })
 
     def post(self, request, *args, **kwargs):
+        self.validar_operacion(request)
         sucursal = request.sucursal_activa
         variantes = self.get_variantes()
         form = InventarioInicialAutorizacionForm(request.POST, variantes=variantes)

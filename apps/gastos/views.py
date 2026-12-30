@@ -475,7 +475,7 @@ class CajaChicaView(
     View,
 ):
     template_name = "gastos/caja_chica.html"
-    modulos_operacion = ("ventas", "finanzas")
+    modulos_operacion = ("ventas", "finanzas", "supervisor")
 
     def get_caja(self):
         return CajaChica.objects.filter(

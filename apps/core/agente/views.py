@@ -12,6 +12,7 @@ from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.cache import never_cache
+from django.views.decorators.clickjacking import xframe_options_sameorigin
 
 from apps.core.mixins import SucursalActivaMixin, SucursalPermissionMixin
 from apps.sucursales.acceso import empresa_activa
@@ -27,19 +28,40 @@ VIGENCIA_CONTEXTO = 900
 
 HERRAMIENTAS_MODO = {
     "gastos": {"registrar_gastos_lote", "registrar_gasto", "listar_categorias_gasto"},
+    "caja_chica": {"registrar_gasto_caja_chica"},
     "inventario": {
         "listar_productos", "consultar_existencias", "listar_variantes",
-        "recibir_existencias", "crear_producto_con_existencias",
+        "recibir_existencias", "preparar_mercancia", "registrar_merma",
+        "crear_producto_con_existencias",
     },
 }
 
 
 def modos_disponibles(disponibles):
-    opciones = [("auto", "Automático")]
+    opciones = [(
+        "auto",
+        "Automático",
+        "Escribe una consulta o instrucción. Ej.: ¿Cuántos mordiscones quedan? o Hielo $80",
+    )]
+    if set(disponibles) & HERRAMIENTAS_MODO["caja_chica"]:
+        opciones.append((
+            "caja_chica",
+            "Caja chica",
+            "¿Qué gasto de caja chica quieres registrar? Ej.: Hielo $80 bolsa de hielo",
+        ))
     if set(disponibles) & HERRAMIENTAS_MODO["gastos"]:
-        opciones.append(("gastos", "Gastos (uno o varios)"))
+        opciones.append((
+            "gastos",
+            "Gastos (uno o varios)",
+            "Registra los gastos de sucursal: compra de mercancía, pago de nómina, pago de servicios, etc.",
+        ))
     if set(disponibles) & HERRAMIENTAS_MODO["inventario"]:
-        opciones.append(("inventario", "Inventario"))
+        placeholder_inv = (
+            "Agrega o prepara inventario, consulta existencias o crea un producto nuevo."
+            if "crear_producto_con_existencias" in disponibles
+            else "Agrega inventario o prepara inventario. Ej.: Recibe 5 unidades de Mordiscon vainilla"
+        )
+        opciones.append(("inventario", "Inventario", placeholder_inv))
     return opciones
 
 
@@ -66,6 +88,7 @@ def referencia_reciente(request, sucursal):
     return {clave: referencia[clave] for clave in ("producto", "variante", "unidad") if referencia.get(clave)}
 
 
+@method_decorator(xframe_options_sameorigin, name="dispatch")
 @method_decorator(never_cache, name="dispatch")
 class ChatView(LoginRequiredMixin, SucursalPermissionMixin, SucursalActivaMixin, View):
     http_method_names = ["get", "post"]
@@ -83,12 +106,16 @@ class ChatView(LoginRequiredMixin, SucursalPermissionMixin, SucursalActivaMixin,
             raise PermissionDenied
         referencia = referencia_reciente(request, sucursal)
         opciones_modo = modos_disponibles(disponibles)
-        modos_validos = {codigo for codigo, _ in opciones_modo}
+        modos_validos = {codigo for codigo, _, _ in opciones_modo}
         modo_actual = request.POST.get("modo", "auto") if request.method == "POST" else "auto"
         if modo_actual not in modos_validos:
             modo_actual = "auto"
+        placeholder_actual = next(
+            placeholder for codigo, _, placeholder in opciones_modo if codigo == modo_actual
+        )
 
         # Vincular el formulario al contexto evita operar desde una pestaña obsoleta.
+        embed = (request.GET.get("embed") == "1") or (request.POST.get("embed") == "1")
         salt = f"agente:{request.user.pk}:{empresa.pk}:{sucursal.pk}"
         contexto = {
             "sucursal": sucursal, "empresa": empresa,
@@ -96,6 +123,9 @@ class ChatView(LoginRequiredMixin, SucursalPermissionMixin, SucursalActivaMixin,
             "referencia": referencia,
             "modos": opciones_modo,
             "modo_actual": modo_actual,
+            "placeholder_actual": placeholder_actual,
+            "embed": embed,
+            "base_template": "agente/base_embed.html" if embed else "core/base_dashboard.html",
         }
         if request.method == "POST" and request.POST.get("olvidar_referencia") == "1":
             request.session.pop(CLAVE_CONTEXTO, None)

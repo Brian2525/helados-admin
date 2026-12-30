@@ -187,6 +187,14 @@ class ExistenciasActualesTests(TestCase):
         self.assertContains(respuesta, "Existencia teórica · 15 pzas")
 
         merma = reverse("inventario:merma_create", args=[self.oreo.pk])
+        # Con solo perfil ventas o inventario, merma debe estar denegada (403).
+        self.assertEqual(self.client.get(merma).status_code, 403)
+        self.usuario.perfil.inventario = True
+        self.usuario.perfil.save(update_fields=["inventario"])
+        self.assertEqual(self.client.get(merma).status_code, 403)
+        # Solo Administración puede registrar merma.
+        self.usuario.perfil.administracion = True
+        self.usuario.perfil.save(update_fields=["administracion"])
         respuesta = self.client.get(merma)
         self.assertEqual(respuesta.context["cantidad_teorica"], Decimal("15"))
         self.assertContains(respuesta, 'data-factor="-1"')
@@ -198,6 +206,21 @@ class ExistenciasActualesTests(TestCase):
             (MovimientoInventario.TipoMovimiento.COMPRA, Decimal("5")),
             (MovimientoInventario.TipoMovimiento.MERMA, Decimal("18")),
         })
+
+    def test_inventario_inicial_permite_supervisor_y_administracion(self):
+        self.activar_sucursal(self.sin_corte)
+        url = reverse("inventario:pos_inventario_inicial")
+        # Usuario solo ventas/inventario no puede autorizar inventario inicial
+        self.assertEqual(self.client.get(url).status_code, 403)
+        # Supervisor sí puede acceder
+        self.usuario.perfil.supervisor = True
+        self.usuario.perfil.save(update_fields=["supervisor"])
+        self.assertEqual(self.client.get(url).status_code, 200)
+        # Administración también puede acceder
+        self.usuario.perfil.supervisor = False
+        self.usuario.perfil.administracion = True
+        self.usuario.perfil.save(update_fields=["supervisor", "administracion"])
+        self.assertEqual(self.client.get(url).status_code, 200)
 
     def test_sin_corte_se_muestra_saldo_desconocido_en_el_formulario(self):
         self.activar_sucursal(self.sin_corte)

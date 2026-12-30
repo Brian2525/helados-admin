@@ -226,7 +226,13 @@ def registrar_preparacion(
     variante,
     cantidad,
     usuario,
+    prefijo_observaciones="",
 ):
+    if not tiene_permiso_operacion(
+        usuario, sucursal=sucursal, modulos=("ventas", "inventario", "supervisor")
+    ):
+        raise PermissionDenied("No tienes permiso para preparar mercancía.")
+
     cantidad = Decimal(str(cantidad))
 
     if cantidad <= 0:
@@ -284,7 +290,7 @@ def registrar_preparacion(
                 cantidad=cantidad_insumo,
                 usuario=usuario,
                 observaciones=(
-                    f"Preparación de {cantidad} "
+                    f"{prefijo_observaciones}Preparación de {cantidad} "
                     f"{variante}"
                 ),
             )
@@ -365,6 +371,10 @@ def registrar_merma(
     motivo,
     observaciones="",
 ):
+    if not tiene_permiso_operacion(
+        usuario, sucursal=sucursal, modulos=("administracion",)
+    ):
+        raise PermissionDenied("No tienes permiso para registrar merma.")
 
     cantidad = Decimal(str(cantidad))
 

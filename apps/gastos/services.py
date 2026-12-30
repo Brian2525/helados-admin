@@ -16,7 +16,7 @@ def registrar_gasto_caja_chica(
     usuario
 ):
     if not tiene_permiso_operacion(
-        usuario, sucursal=sucursal, modulos=("ventas", "finanzas")
+        usuario, sucursal=sucursal, modulos=("ventas", "finanzas", "supervisor")
     ):
         raise PermissionDenied("No tienes permiso para registrar gastos de caja chica.")
 
