@@ -12,6 +12,8 @@ from django.utils import timezone
 from openai import OpenAIError
 
 from apps.core.agente.herramientas import ConsultaExistencias, HERRAMIENTAS, Herramienta
+from apps.compras.models import CuentaPorPagar, PagoCuentaPorPagar, Proveedor
+from apps.servicios.models import ServicioRecurrente
 from apps.core.agente.services import proponer
 from apps.core.models import OperacionAgente
 from apps.gastos.models import CajaChica, CategoriaGasto, Gasto
@@ -686,6 +688,166 @@ class AgenteTests(TestCase):
             MovimientoInventario.objects.get(variante=variante, tipo=MovimientoInventario.TipoMovimiento.MERMA)
             .observaciones.startswith("[AURORA]")
         )
+
+    def test_registrar_cuenta_por_pagar_confirmacion_idempotencia_y_duplicado(self):
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        proveedor = Proveedor.objects.create(propietario=self.empresa.propietario, nombre="Lácteos MX")
+        categoria = CategoriaGasto.objects.create(nombre="Mercancía", empresa=self.empresa)
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_cuenta_por_pagar",
+            arguments=json.dumps({
+                "proveedor": "lácteos mx", "categoria": "mercancía",
+                "descripcion": "Compra de crema", "monto_total": "1500.00",
+                "fecha_vencimiento": "2027-01-15",
+            }),
+        )
+        propuesta = self.enviar(
+            modo="cuentas_por_pagar",
+            mensaje="Cuenta por pagar a Lácteos MX por compra de crema $1500 vence 2027-01-15",
+        )
+        self.assertContains(propuesta, "Pendiente, sin pago")
+        self.assertContains(propuesta, "Lácteos MX")
+        self.assertContains(propuesta, "$1500.00")
+        self.assertFalse(CuentaPorPagar.objects.exists())
+
+        token = propuesta.context["confirmacion"]
+        for _ in range(2):
+            confirmada = self.enviar(token=token)
+            self.assertContains(confirmada, "Cuenta por pagar registrada")
+        cuenta = CuentaPorPagar.objects.get()
+        self.assertEqual(cuenta.sucursal, self.local)
+        self.assertEqual(cuenta.proveedor, proveedor)
+        self.assertEqual(cuenta.categoria, categoria)
+        self.assertEqual(cuenta.estatus, "pendiente")
+        self.assertTrue(cuenta.observaciones.startswith("[AURORA]"))
+        self.assertFalse(PagoCuentaPorPagar.objects.exists())
+        self.assertFalse(Gasto.objects.exists())
+
+        # Si intenta registrar la misma cuenta de nuevo, advierte posible duplicado
+        self.token = self.client.get(self.url).context["token"]
+        segunda = self.enviar(
+            modo="cuentas_por_pagar",
+            mensaje="Cuenta por pagar a Lácteos MX por compra de crema $1500 vence 2027-01-15",
+        )
+        self.assertContains(segunda, "Aviso de posible duplicado")
+
+    def test_cuenta_por_pagar_exige_finanzas_y_aisla_proveedor(self):
+        # Sin finanzas: bloqueado con mensaje claro y sin opción en el selector
+        self.assertNotContains(self.client.get(self.url), "Cuentas por pagar")
+        respuesta = self.enviar(mensaje="Registra una cuenta por pagar de 500 a Lácteos")
+        self.assertContains(respuesta, "No tienes permiso para registrar cuentas por pagar")
+        self.assertContains(respuesta, "Finanzas")
+        self.proponer.assert_not_called()
+
+        # Con finanzas: proveedor de otro propietario es rechazado
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        otro_propietario = User.objects.create_user("ajeno")
+        Proveedor.objects.create(propietario=otro_propietario, nombre="Proveedor Ajeno")
+        CategoriaGasto.objects.create(nombre="Mercancía", empresa=self.empresa)
+        self.token = self.client.get(self.url).context["token"]
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_cuenta_por_pagar",
+            arguments=json.dumps({
+                "proveedor": "Proveedor Ajeno", "categoria": "Mercancía",
+                "descripcion": "Prueba", "monto_total": "500.00",
+                "fecha_vencimiento": "2027-01-15",
+            }),
+        )
+        rechazo = self.enviar(modo="cuentas_por_pagar", mensaje="Cuenta por pagar Proveedor Ajeno 500")
+        self.assertContains(rechazo, "No hay proveedores activos")
+        self.assertFalse(CuentaPorPagar.objects.exists())
+
+    def test_cuenta_por_pagar_pide_fecha_vencimiento_faltante(self):
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        Proveedor.objects.create(propietario=self.empresa.propietario, nombre="Lácteos MX")
+        CategoriaGasto.objects.create(nombre="Mercancía", empresa=self.empresa)
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_cuenta_por_pagar",
+            arguments=json.dumps({
+                "proveedor": "Lácteos MX", "categoria": "Mercancía",
+                "descripcion": "Crema", "monto_total": "500.00",
+            }),
+        )
+        respuesta = self.enviar(modo="cuentas_por_pagar", mensaje="Cuenta por pagar Lácteos MX 500 crema")
+        self.assertContains(respuesta, "Faltan datos: fecha_vencimiento")
+        self.assertFalse(CuentaPorPagar.objects.exists())
+
+    def test_listar_cuentas_por_pagar_solo_sucursal_activa(self):
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        proveedor = Proveedor.objects.create(propietario=self.empresa.propietario, nombre="Lácteos MX")
+        categoria = CategoriaGasto.objects.create(nombre="Mercancía", empresa=self.empresa)
+        CuentaPorPagar.objects.create(
+            sucursal=self.local, proveedor=proveedor, categoria=categoria,
+            descripcion="Crema Centro", monto_total=Decimal("800.00"),
+            fecha_vencimiento=timezone.localdate(),
+        )
+        CuentaPorPagar.objects.create(
+            sucursal=self.otro, proveedor=proveedor, categoria=categoria,
+            descripcion="Crema Norte", monto_total=Decimal("900.00"),
+            fecha_vencimiento=timezone.localdate(),
+        )
+        self.proponer.return_value = SimpleNamespace(
+            name="listar_cuentas_por_pagar", arguments='{"limite":10}',
+        )
+        respuesta = self.enviar(modo="cuentas_por_pagar", mensaje="Dime las 10 cuentas por pagar más recientes")
+        self.assertContains(respuesta, "Crema Centro")
+        self.assertContains(respuesta, "$800.00")
+        self.assertNotContains(respuesta, "Crema Norte")
+
+    def test_registrar_servicio_recurrente_con_confirmacion_y_duplicado(self):
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        categoria = CategoriaGasto.objects.create(nombre="Telecomunicaciones", empresa=self.empresa)
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_servicio_recurrente",
+            arguments=json.dumps({
+                "nombre": "Internet", "categoria": "telecomunicaciones",
+                "monto_estimado": "600.00", "dia_pago": 15,
+                "intervalo_meses": 1, "proveedor": "Telmex",
+            }),
+        )
+        propuesta = self.enviar(
+            modo="servicios",
+            mensaje="Servicio recurrente Internet, Telecomunicaciones, $600 mensual, día 15, proveedor Telmex",
+        )
+        self.assertContains(propuesta, "Alta de servicio recurrente")
+        self.assertContains(propuesta, "Mensual")
+        self.assertFalse(ServicioRecurrente.objects.exists())
+
+        token = propuesta.context["confirmacion"]
+        for _ in range(2):
+            confirmada = self.enviar(token=token)
+            self.assertContains(confirmada, "Servicio recurrente registrado")
+        servicio = ServicioRecurrente.objects.get()
+        self.assertEqual(servicio.sucursal, self.local)
+        self.assertEqual(servicio.categoria, categoria)
+        self.assertEqual(servicio.dia_pago, 15)
+        self.assertTrue(servicio.observaciones.startswith("[AURORA]"))
+
+        # Si intenta crear el mismo nombre activo, advierte posible duplicado
+        self.token = self.client.get(self.url).context["token"]
+        segunda = self.enviar(modo="servicios", mensaje="Servicio recurrente Internet $600 día 15")
+        self.assertContains(segunda, "Aviso de posible duplicado")
+
+    def test_servicio_recurrente_bimestral_exige_primer_vencimiento(self):
+        self.usuario.perfil.finanzas = True
+        self.usuario.perfil.save()
+        CategoriaGasto.objects.create(nombre="Energía", empresa=self.empresa)
+        self.proponer.return_value = SimpleNamespace(
+            name="registrar_servicio_recurrente",
+            arguments=json.dumps({
+                "nombre": "Luz CFE", "categoria": "Energía",
+                "monto_estimado": "1200.00", "dia_pago": 20, "intervalo_meses": 2,
+            }),
+        )
+        respuesta = self.enviar(modo="servicios", mensaje="Servicio Luz CFE bimestral $1200 día 20")
+        self.assertContains(respuesta, "primer pago")
+        self.assertNotIn("confirmacion", respuesta.context)
+        self.assertFalse(ServicioRecurrente.objects.exists())
 
     def test_crear_producto_pide_precio_faltante(self):
         self.usuario.perfil.administracion = True

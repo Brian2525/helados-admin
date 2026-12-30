@@ -28,6 +28,8 @@ VIGENCIA_CONTEXTO = 900
 
 HERRAMIENTAS_MODO = {
     "gastos": {"registrar_gastos_lote", "registrar_gasto", "listar_categorias_gasto"},
+    "cuentas_por_pagar": {"registrar_cuenta_por_pagar", "listar_cuentas_por_pagar"},
+    "servicios": {"registrar_servicio_recurrente"},
     "caja_chica": {"registrar_gasto_caja_chica"},
     "inventario": {
         "listar_productos", "consultar_existencias", "listar_variantes",
@@ -54,6 +56,18 @@ def modos_disponibles(disponibles):
             "gastos",
             "Gastos (uno o varios)",
             "Registra los gastos de sucursal: compra de mercancía, pago de nómina, pago de servicios, etc.",
+        ))
+    if set(disponibles) & HERRAMIENTAS_MODO["cuentas_por_pagar"]:
+        opciones.append((
+            "cuentas_por_pagar",
+            "Cuentas por pagar",
+            "Registra un pendiente de pago: proveedor, categoría, concepto, monto y fecha de vencimiento.",
+        ))
+    if set(disponibles) & HERRAMIENTAS_MODO["servicios"]:
+        opciones.append((
+            "servicios",
+            "Servicios recurrentes",
+            "Ej.: Servicio Internet mensual, categoría Telecomunicaciones, $600, día de pago 15",
         ))
     if set(disponibles) & HERRAMIENTAS_MODO["inventario"]:
         placeholder_inv = (

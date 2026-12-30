@@ -46,6 +46,11 @@
 
 </div>
 
+{% if request.user.is_authenticated and request.resolver_match.url_name != "agente" %}
+    {% if request.user.is_superuser or request.user.perfil.ventas or request.user.perfil.inventario or request.user.perfil.supervisor or request.user.perfil.finanzas or request.user.perfil.administracion %}
+        {% include "core/components/aurora_popup.html" with bottom_class="bottom-6 right-6" %}
+    {% endif %}
+{% endif %}
 {% include "core/components/pos_offline_logout.html" %}
 </body>
 

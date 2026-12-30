@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from apps.core.models import OperacionAgente
 from apps.sucursales.models import Sucursal
 from .herramientas import (
-    HERRAMIENTAS, categorias_gasto_disponibles, contexto_gastos_para_llm,
+    HERRAMIENTAS, categorias_gasto_disponibles, contexto_cxp_para_llm, contexto_gastos_para_llm,
 )
 
 Estado = OperacionAgente.Estado
@@ -97,6 +97,11 @@ def solicita_merma(mensaje):
     return bool(re.search(r"\bmerma\b", normalizar_texto(mensaje)))
 
 
+def solicita_cuenta_por_pagar(mensaje):
+    texto = normalizar_texto(mensaje)
+    return bool(re.search(r"\b(?:cuenta\s+por\s+pagar|pendiente\s+de\s+pago|por\s+pagar)\b", texto))
+
+
 def contiene_varios_montos(mensaje):
     return len(re.findall(r"\$\s*\d+(?:[.,]\d{1,2})?", mensaje or "")) >= 2
 
@@ -145,6 +150,9 @@ def proponer(mensaje, disponibles, referencia=None, contexto_gastos=None):
         "Si el usuario pide un gasto de caja chica, usa registrar_gasto_caja_chica (NO registrar_gasto). "
         "Si el usuario pide preparar un producto con receta, usa preparar_mercancia. "
         "Si el usuario pide registrar una merma y tienes la herramienta registrar_merma, úsala con producto, variante, cantidad y motivo. "
+        "Si el usuario pide registrar un pendiente o cuenta por pagar, usa registrar_cuenta_por_pagar (sin ejecutar pago); "
+        "exige proveedor, categoría, concepto, monto_total y fecha_vencimiento (YYYY-MM-DD). "
+        "Si el usuario pide registrar un servicio recurrente, usa registrar_servicio_recurrente con nombre, categoría, monto_estimado y dia_pago (1-31). "
         "Nunca autorices inventarios iniciales. "
         "Para registrar un gasto exige monto, concepto/descripción "
         "y categoría explícitos (fecha opcional YYYY-MM-DD); no inventes datos ni registres pagos. "
@@ -263,10 +271,20 @@ def procesar(
                 "No tienes permiso para registrar gastos. "
                 "Esta acción requiere acceso a Finanzas.",
             )
+        if "registrar_cuenta_por_pagar" not in disponibles and solicita_cuenta_por_pagar(mensaje):
+            return error(
+                op,
+                "No tienes permiso para registrar cuentas por pagar. "
+                "Esta acción requiere acceso a Finanzas.",
+            )
         if (
             re.search(r"\$\s*\d+", mensaje or "")
             and "precio" not in normalizar_texto(mensaje)
-            and not ({"registrar_gastos_lote", "registrar_gasto", "registrar_gasto_caja_chica"} & set(disponibles))
+            and not ({
+                "registrar_gastos_lote", "registrar_gasto",
+                "registrar_gasto_caja_chica", "registrar_cuenta_por_pagar",
+                "registrar_servicio_recurrente",
+            } & set(disponibles))
         ):
             return error(
                 op,
@@ -279,9 +297,17 @@ def procesar(
             if llamada is None:
                 contexto_gastos = (
                     contexto_gastos_para_llm(sucursal)
-                    if {"registrar_gastos_lote", "registrar_gasto", "registrar_gasto_caja_chica"} & set(disponibles)
+                    if {
+                        "registrar_gastos_lote", "registrar_gasto",
+                        "registrar_gasto_caja_chica", "registrar_cuenta_por_pagar",
+                        "registrar_servicio_recurrente",
+                    } & set(disponibles)
                     else None
                 )
+                if contexto_gastos and "registrar_cuenta_por_pagar" in disponibles:
+                    cxp = contexto_cxp_para_llm(sucursal)
+                    if cxp:
+                        contexto_gastos = {**contexto_gastos, **cxp}
                 herramientas_llamada = (
                     {"registrar_gastos_lote": disponibles["registrar_gastos_lote"]}
                     if contiene_varios_montos(mensaje) and "registrar_gastos_lote" in disponibles

@@ -8,6 +8,7 @@ from django.db.models import Q
 from django.utils import timezone
 from pydantic import BaseModel, ConfigDict, Field
 
+from apps.compras.models import CuentaPorPagar, Proveedor
 from apps.core.permissions import tiene_permiso_operacion
 from apps.gastos.categorias import categorias_para_sucursales
 from apps.gastos.models import CajaChica, CategoriaGasto, Gasto
@@ -19,6 +20,7 @@ from apps.inventario.services import (
     existencias_actuales_por_variante, registrar_entrada_inventario,
     registrar_merma as ejecutar_merma_inventario, registrar_preparacion,
 )
+from apps.servicios.models import ServicioRecurrente
 from apps.sucursales.models import Empresa, Sucursal
 
 
@@ -91,6 +93,39 @@ class GastoCajaChica(BaseModel):
     categoria: str = Field(min_length=1, max_length=100, description="Nombre de categoría activa (distinta de Nómina)")
     descripcion: str = Field(min_length=1, max_length=255, description="Concepto del gasto de caja chica")
     monto: Decimal = Field(gt=0, max_digits=12, decimal_places=2, allow_inf_nan=False)
+
+
+class RegistroCuentaPorPagar(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    proveedor: str = Field(min_length=1, max_length=200, description="Nombre del proveedor activo")
+    categoria: str = Field(min_length=1, max_length=100, description="Nombre de categoría de gasto activa")
+    descripcion: str = Field(min_length=1, max_length=255, description="Concepto del pendiente de pago")
+    monto_total: Decimal = Field(gt=0, max_digits=12, decimal_places=2, allow_inf_nan=False)
+    fecha_vencimiento: date = Field(description="Fecha de vencimiento en formato YYYY-MM-DD")
+    fecha: date | None = Field(default=None, description="Fecha del documento en formato YYYY-MM-DD")
+    observaciones: str = Field(default="", max_length=500, description="Notas opcionales")
+
+
+class RegistroServicioRecurrente(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    nombre: str = Field(min_length=1, max_length=100, description="Nombre del servicio (ej. Luz, Internet, Renta)")
+    categoria: str = Field(min_length=1, max_length=100, description="Nombre de categoría de gasto activa")
+    monto_estimado: Decimal = Field(gt=0, max_digits=12, decimal_places=2, allow_inf_nan=False)
+    dia_pago: int = Field(ge=1, le=31, description="Día del mes en que vence (1 a 31)")
+    intervalo_meses: Literal[1, 2, 3, 6, 12] = Field(
+        default=1, description="1=Mensual, 2=Bimestral, 3=Trimestral, 6=Semestral, 12=Anual",
+    )
+    fecha_primer_vencimiento: date | None = Field(
+        default=None,
+        description="Fecha YYYY-MM-DD del primer vencimiento (obligatoria si intervalo_meses != 1)",
+    )
+    proveedor: str = Field(default="", max_length=100, description="Nombre del proveedor (opcional)")
+    observaciones: str = Field(default="", max_length=500, description="Notas opcionales")
+
+
+class ConsultaCuentasPorPagar(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    limite: int = Field(default=10, ge=1, le=25, description="Cantidad máxima de cuentas a mostrar (1 a 25)")
 
 
 class ConsultaCategoriasGasto(BaseModel):
@@ -631,6 +666,166 @@ def registrar_gasto_caja_chica_agente(usuario, sucursal, datos):
     )
 
 
+def proveedores_disponibles(sucursal):
+    if not sucursal.empresa_id:
+        return Proveedor.objects.none()
+    return Proveedor.objects.filter(
+        activo=True,
+        propietario_id=sucursal.empresa.propietario_id,
+    ).order_by("nombre", "pk")
+
+
+def preparar_servicio_recurrente(usuario, sucursal, datos):
+    categoria = resolver_categoria_gasto(sucursal, datos.categoria)
+    servicio = ServicioRecurrente(
+        sucursal=sucursal,
+        categoria=categoria,
+        nombre=datos.nombre,
+        proveedor=datos.proveedor,
+        monto_estimado=datos.monto_estimado,
+        dia_pago=datos.dia_pago,
+        intervalo_meses=datos.intervalo_meses,
+        fecha_primer_vencimiento=datos.fecha_primer_vencimiento,
+        activo=True,
+    )
+    servicio.full_clean()
+    return datos.model_copy(update={"categoria": categoria.nombre})
+
+
+def registrar_servicio_recurrente_agente(usuario, sucursal, datos):
+    if not tiene_permiso_operacion(usuario, sucursal=sucursal, modulos=("finanzas",)):
+        raise DjangoValidationError("No tienes permiso para registrar servicios recurrentes.")
+    categoria = resolver_categoria_gasto(sucursal, datos.categoria)
+    observaciones = (
+        f"[AURORA] {datos.observaciones}"
+        if datos.observaciones
+        else "[AURORA] Servicio recurrente registrado desde AURORA."
+    )
+    servicio = ServicioRecurrente(
+        sucursal=sucursal,
+        categoria=categoria,
+        nombre=datos.nombre,
+        proveedor=datos.proveedor,
+        monto_estimado=datos.monto_estimado,
+        dia_pago=datos.dia_pago,
+        intervalo_meses=datos.intervalo_meses,
+        fecha_primer_vencimiento=datos.fecha_primer_vencimiento,
+        activo=True,
+        observaciones=observaciones,
+    )
+    servicio.full_clean()
+    servicio.save()
+    frecuencia = dict(ServicioRecurrente.Frecuencia.choices).get(datos.intervalo_meses, "Mensual")
+    return (
+        f"Servicio recurrente registrado (#{servicio.pk}) en {sucursal.nombre}: "
+        f"{servicio.nombre} ({categoria.nombre}) — ${datos.monto_estimado} {frecuencia}, día {datos.dia_pago}."
+    )
+
+
+def listar_cuentas_por_pagar(usuario, sucursal, datos):
+    cuentas = list(
+        CuentaPorPagar.objects.select_related("proveedor", "categoria")
+        .filter(sucursal=sucursal)
+        .order_by("-created_at", "-id")[:datos.limite]
+    )
+    if not cuentas:
+        return f"No hay cuentas por pagar registradas en {sucursal.nombre}."
+    lineas = [
+        f"#{c.pk} · {c.proveedor.nombre} — {c.descripcion} ({c.categoria.nombre}) "
+        f"| Total: ${c.monto_total} | Saldo: ${c.saldo} | Vence: {c.fecha_vencimiento.isoformat()} | {c.estatus}"
+        for c in cuentas
+    ]
+    return f"Cuentas por pagar recientes ({len(cuentas)}) — {sucursal.nombre}\n" + "\n".join(lineas)
+
+
+def resolver_proveedor(sucursal, nombre):
+    qs = proveedores_disponibles(sucursal)
+    exactos = list(qs.filter(nombre__iexact=nombre)[:3])
+    if len(exactos) == 1:
+        return exactos[0]
+    if len(exactos) > 1:
+        raise DjangoValidationError("Hay varios proveedores con ese nombre. Especifica uno distinto.")
+    parciales = list(qs.filter(filtro_nombre(nombre, ("nombre",))).distinct()[:4])
+    if len(parciales) == 1:
+        return parciales[0]
+    if len(parciales) > 1:
+        opciones = ", ".join(p.nombre for p in parciales)
+        raise DjangoValidationError(f"Encontré varios proveedores parecidos: {opciones}. Indica cuál usar.")
+    disponibles = list(qs.values_list("nombre", flat=True)[:10])
+    if disponibles:
+        raise DjangoValidationError(
+            "No encontré ese proveedor activo. Disponibles: " + ", ".join(disponibles) + "."
+        )
+    raise DjangoValidationError("No hay proveedores activos registrados para esta empresa.")
+
+
+def contexto_cxp_para_llm(sucursal):
+    proveedores = list(proveedores_disponibles(sucursal).values_list("nombre", flat=True)[:60])
+    return {"proveedores_disponibles": proveedores} if proveedores else None
+
+
+def aviso_cuenta_duplicada_hoy(sucursal, proveedor_nombre, monto_total, fecha_vencimiento):
+    previa = (
+        CuentaPorPagar.objects.select_related("proveedor")
+        .filter(
+            sucursal=sucursal,
+            proveedor__nombre__iexact=proveedor_nombre,
+            monto_total=monto_total,
+            fecha_vencimiento=fecha_vencimiento,
+        )
+        .order_by("-created_at", "-id")
+        .first()
+    )
+    if not previa:
+        return None
+    return (
+        f"Posible duplicado: ya existe una cuenta por pagar a {previa.proveedor.nombre} "
+        f"por ${monto_total} con vencimiento {fecha_vencimiento} («{previa.descripcion}»). "
+        "Confirma solo si es un compromiso distinto."
+    )
+
+
+def preparar_cuenta_por_pagar(usuario, sucursal, datos):
+    proveedor = resolver_proveedor(sucursal, datos.proveedor)
+    categoria = resolver_categoria_gasto(sucursal, datos.categoria)
+    fecha = datos.fecha or timezone.localdate()
+    return datos.model_copy(update={
+        "proveedor": proveedor.nombre,
+        "categoria": categoria.nombre,
+        "fecha": fecha,
+    })
+
+
+def registrar_cuenta_por_pagar_agente(usuario, sucursal, datos):
+    if not tiene_permiso_operacion(usuario, sucursal=sucursal, modulos=("finanzas",)):
+        raise DjangoValidationError("No tienes permiso para registrar cuentas por pagar.")
+    proveedor = resolver_proveedor(sucursal, datos.proveedor)
+    categoria = resolver_categoria_gasto(sucursal, datos.categoria)
+    fecha = datos.fecha or timezone.localdate()
+    observaciones = (
+        f"[AURORA] {datos.observaciones}"
+        if datos.observaciones
+        else "[AURORA] Cuenta por pagar confirmada desde AURORA."
+    )
+    cuenta = CuentaPorPagar(
+        sucursal=sucursal,
+        proveedor=proveedor,
+        categoria=categoria,
+        fecha=fecha,
+        fecha_vencimiento=datos.fecha_vencimiento,
+        descripcion=datos.descripcion,
+        monto_total=datos.monto_total,
+        observaciones=observaciones,
+    )
+    cuenta.full_clean()
+    cuenta.save()
+    return (
+        f"Cuenta por pagar registrada (#{cuenta.pk}) en {sucursal.nombre} (estado: Pendiente, sin pago ejecutado): "
+        f"{proveedor.nombre} — {datos.descripcion} ({categoria.nombre}) por ${datos.monto_total}, "
+        f"vence {datos.fecha_vencimiento.isoformat()}."
+    )
+
+
 def etiqueta_unidad(codigo):
     return dict(VarianteProducto.UnidadMedida.choices).get(codigo, codigo or "")
 
@@ -731,6 +926,52 @@ def resumen_operacion(op, sucursal):
         )
         if aviso:
             filas.append(("Aviso de posible duplicado", aviso))
+        return filas
+    if op.herramienta == "registrar_cuenta_por_pagar":
+        filas = [
+            ("Acción", "Registro de cuenta por pagar (Pendiente, sin pago)"),
+            ("Empresa / Sucursal", f"{sucursal.empresa.nombre} · {sucursal.nombre}"),
+            ("Proveedor", args.get("proveedor", "")),
+            ("Categoría", args.get("categoria", "")),
+            ("Concepto", args.get("descripcion", "")),
+            ("Monto total", f"${args.get('monto_total', '')}"),
+            ("Fecha", args.get("fecha", "")),
+            ("Vencimiento", args.get("fecha_vencimiento", "")),
+        ]
+        if args.get("observaciones"):
+            filas.append(("Observaciones", args["observaciones"]))
+        aviso = aviso_cuenta_duplicada_hoy(
+            sucursal, args.get("proveedor", ""),
+            Decimal(str(args.get("monto_total", "0"))),
+            args.get("fecha_vencimiento", ""),
+        )
+        if aviso:
+            filas.append(("Aviso de posible duplicado", aviso))
+        return filas
+    if op.herramienta == "registrar_servicio_recurrente":
+        frecuencia = dict(ServicioRecurrente.Frecuencia.choices).get(args.get("intervalo_meses", 1), "Mensual")
+        filas = [
+            ("Acción", "Alta de servicio recurrente"),
+            ("Empresa / Sucursal", f"{sucursal.empresa.nombre} · {sucursal.nombre}"),
+            ("Servicio", args.get("nombre", "")),
+            ("Categoría", args.get("categoria", "")),
+            ("Monto estimado", f"${args.get('monto_estimado', '')}"),
+            ("Frecuencia", frecuencia),
+            ("Día de pago", str(args.get("dia_pago", ""))),
+        ]
+        if args.get("fecha_primer_vencimiento"):
+            filas.append(("Primer vencimiento", args["fecha_primer_vencimiento"]))
+        if args.get("proveedor"):
+            filas.append(("Proveedor", args["proveedor"]))
+        if args.get("observaciones"):
+            filas.append(("Observaciones", args["observaciones"]))
+        if ServicioRecurrente.objects.filter(
+            sucursal=sucursal, activo=True, nombre__iexact=args.get("nombre", ""),
+        ).exists():
+            filas.append((
+                "Aviso de posible duplicado",
+                f"Ya existe un servicio activo llamado «{args.get('nombre', '')}» en {sucursal.nombre}.",
+            ))
         return filas
     return [(campo, valor) for campo, valor in args.items()]
 
@@ -838,5 +1079,22 @@ HERRAMIENTAS = {
     "listar_categorias_gasto": Herramienta(
         "Lista las categorías de gasto activas disponibles en la sucursal activa.",
         ConsultaCategoriasGasto, listar_categorias_gasto, ("finanzas",),
+    ),
+    "registrar_cuenta_por_pagar": Herramienta(
+        "Registra una cuenta por pagar como Pendiente (sin ejecutar pago ni duplicar gasto) en la sucursal activa; "
+        "requiere confirmación. Exige proveedor, categoría, descripción, monto_total y fecha_vencimiento (YYYY-MM-DD).",
+        RegistroCuentaPorPagar, registrar_cuenta_por_pagar_agente, ("finanzas",),
+        escritura=True, preparar=preparar_cuenta_por_pagar,
+    ),
+    "listar_cuentas_por_pagar": Herramienta(
+        "Lista las cuentas por pagar más recientes de la sucursal activa (proveedor, concepto, total, saldo, vencimiento y estatus).",
+        ConsultaCuentasPorPagar, listar_cuentas_por_pagar, ("finanzas",),
+    ),
+    "registrar_servicio_recurrente": Herramienta(
+        "Registra un servicio recurrente (mensual, bimestral, trimestral, semestral o anual) en la sucursal activa; "
+        "requiere confirmación. Exige nombre, categoría, monto_estimado y dia_pago (1–31); "
+        "si no es mensual exige fecha_primer_vencimiento (YYYY-MM-DD).",
+        RegistroServicioRecurrente, registrar_servicio_recurrente_agente, ("finanzas",),
+        escritura=True, preparar=preparar_servicio_recurrente,
     ),
 }

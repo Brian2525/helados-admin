@@ -210,7 +210,7 @@ def sidebar_menu(request):
                     "url": reverse("inventario:producto_list"),
                 },
                 {
-                    "titulo": "Asistente",
+                    "titulo": "AURORA",
                     "url": reverse("agente"),
                 },
                 {
