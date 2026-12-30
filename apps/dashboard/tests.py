@@ -274,11 +274,12 @@ class VentasHoyTests(TestCase):
         self.assertEqual(respuesta.context["resumen"]["promedio"], Decimal("0.00"))
         self.assertEqual(len(respuesta.context["sucursales_hoy"]), 2)
         self.assertContains(respuesta, 'id="sucursal"')
-        self.assertContains(respuesta, 'id="chat" type="button" disabled')
+        self.assertContains(respuesta, 'id="chat" type="button" aria-label="Abrir AURORA"')
         html = respuesta.content.decode()
         self.assertLess(html.index('id="refresh"'), html.index('id="sucursal"'))
         self.assertLess(html.index('id="sucursal"'), html.index('class="grid"'))
-        self.assertContains(respuesta, '>Aurora</button>')
+        self.assertContains(respuesta, 'id="modal-aurora"')
+        self.assertContains(respuesta, '<span>AURORA</span>')
         sesion = self.client.session
         sesion["empresa_activa_id"] = self.otra_empresa.pk
         sesion.save()
