@@ -43,6 +43,67 @@
     </div>
 
 
+    <!-- SOLICITUDES DE ANULACIÓN PENDIENTES -->
+    {% if solicitudes_anulacion_pendientes %}
+        <section class="overflow-hidden rounded-xl border border-amber-200 bg-amber-50 shadow-sm" aria-label="Solicitudes de anulación pendientes">
+            <div class="border-b border-amber-200 px-5 py-3">
+                <h2 class="text-base font-semibold text-amber-950">
+                    Solicitudes de anulación pendientes ({{ solicitudes_anulacion_pendientes|length }})
+                </h2>
+                <p class="text-xs text-amber-800">
+                    Revisa el motivo antes de aprobar (anula la venta) o rechazar.
+                </p>
+            </div>
+            <div class="overflow-x-auto bg-white">
+                <table class="min-w-full divide-y divide-slate-200 text-sm">
+                    <thead class="bg-slate-50 text-slate-600">
+                        <tr>
+                            <th scope="col" class="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide">Venta</th>
+                            <th scope="col" class="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide">Sucursal</th>
+                            <th scope="col" class="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide">Solicitó</th>
+                            <th scope="col" class="px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-wide">Motivo</th>
+                            <th scope="col" class="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wide">Total</th>
+                            <th scope="col" class="px-4 py-2.5 text-right text-xs font-semibold uppercase tracking-wide">Acción</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-200 bg-white text-slate-900">
+                        {% for sol in solicitudes_anulacion_pendientes %}
+                            <tr>
+                                <td class="whitespace-nowrap px-4 py-3 font-semibold tabular-nums">
+                                    <a href="{% url 'ventas:venta_detail' sol.venta_id %}" class="text-sky-700 hover:underline">#{{ sol.venta_id }}</a>
+                                </td>
+                                <td class="whitespace-nowrap px-4 py-3 text-slate-700">{{ sol.sucursal.nombre }}</td>
+                                <td class="whitespace-nowrap px-4 py-3 text-slate-700">
+                                    {{ sol.solicitada_por }}
+                                    <div class="text-xs tabular-nums text-slate-500">{{ sol.created_at|date:"d/m H:i" }}</div>
+                                </td>
+                                <td class="max-w-xs px-4 py-3 text-slate-700">{{ sol.motivo }}</td>
+                                <td class="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums">${{ sol.venta.total|floatformat:2 }}</td>
+                                <td class="whitespace-nowrap px-4 py-3 text-right">
+                                    <form method="post" action="{% url 'ventas:solicitud_anulacion_resolver' sol.pk %}" class="inline-flex flex-wrap items-center justify-end gap-2">
+                                        {% csrf_token %}
+                                        <label for="obs_{{ sol.pk }}" class="sr-only">Observación</label>
+                                        <input id="obs_{{ sol.pk }}" type="text" name="observacion" maxlength="1000"
+                                               placeholder="Observación (opcional)"
+                                               class="w-40 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20">
+                                        <button type="submit" name="accion" value="aprobar"
+                                                class="inline-flex min-h-9 items-center rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-red-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600">
+                                            Aprobar y anular
+                                        </button>
+                                        <button type="submit" name="accion" value="rechazar"
+                                                class="inline-flex min-h-9 items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">
+                                            Rechazar
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    {% endif %}
+
     <!-- FILTROS -->
     <div class="bg-white border border-gray-200 rounded-xl p-5">
 

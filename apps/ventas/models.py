@@ -778,3 +778,58 @@ class VarianteSucursalDeshabilitada(models.Model):
 
     def __str__(self):
         return f"{self.sucursal} - {self.variante} (deshabilitada)"
+
+
+class SolicitudAnulacionVenta(models.Model):
+    class Estado(models.TextChoices):
+        PENDIENTE = "pendiente", "Pendiente"
+        APROBADA = "aprobada", "Aprobada"
+        RECHAZADA = "rechazada", "Rechazada"
+
+    venta = models.ForeignKey(
+        Venta,
+        on_delete=models.CASCADE,
+        related_name="solicitudes_anulacion",
+    )
+    sucursal = models.ForeignKey(
+        Sucursal,
+        on_delete=models.PROTECT,
+        related_name="solicitudes_anulacion_venta",
+    )
+    solicitada_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="solicitudes_anulacion_creadas",
+    )
+    motivo = models.TextField()
+    estado = models.CharField(
+        max_length=20,
+        choices=Estado.choices,
+        default=Estado.PENDIENTE,
+    )
+    revisada_por = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="solicitudes_anulacion_revisadas",
+    )
+    revisada_at = models.DateTimeField(null=True, blank=True)
+    observacion_revision = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Solicitud de anulación de venta"
+        verbose_name_plural = "Solicitudes de anulación de ventas"
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["venta"],
+                condition=models.Q(estado="pendiente"),
+                name="uniq_solicitud_anulacion_pendiente_venta",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Solicitud #{self.pk} — Venta #{self.venta_id} ({self.get_estado_display()})"

@@ -123,6 +123,7 @@ Playwright y la automatización de navegador están deshabilitados.
 - No modificar pruebas para ocultar fallos.
 - No declarar pruebas exitosas si no se ejecutaron.
 - Delegar la revisión visual al desarrollador.
+- Cuando se necesite revisión de Brian, dejar un comentario o tarea de revisión QA en Asana con pasos reproducibles, resultado esperado, evidencia solicitada y criterio para aprobar o rechazar. Asignar a Brian las tareas que requieran su acción.
 - Informar las limitaciones de validación restantes.
 
 ## 9. Eficiencia de tokens
@@ -158,4 +159,4 @@ o cuando sea necesario explicar un problema importante.
 - Trabajar exclusivamente en develop.
 
 
-Detenerse al completar el alcance autorizado. 
+Detenerse al completar el alcance autorizado.

@@ -11,7 +11,9 @@ from .views import (
     VentaDiariaDeleteView,
     VentaDiariaCompletadaView,
     #Ventas 
-    VentaAnularView, 
+    SolicitudAnulacionResolverView,
+    VentaAnularView,
+    VentaSolicitarAnulacionView,
     VentaCreateView, 
     VentaDetailView, 
     VentaListView, 
@@ -61,6 +63,8 @@ urlpatterns = [
     path("<int:pk>/", VentaDetailView.as_view(), name="venta_detail"),
     path("<int:pk>/editar/", VentaUpdateView.as_view(), name="venta_update"),
     path("<int:pk>/anular/", VentaAnularView.as_view(), name="venta_anular"),
+    path("<int:pk>/solicitar-anulacion/", VentaSolicitarAnulacionView.as_view(), name="venta_solicitar_anulacion"),
+    path("solicitudes-anulacion/<int:pk>/resolver/", SolicitudAnulacionResolverView.as_view(), name="solicitud_anulacion_resolver"),
 
  
 

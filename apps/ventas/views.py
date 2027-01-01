@@ -13,7 +13,7 @@ from django.views.generic import (
     TemplateView,
     )
 
-from .models import ResumenSemanal, VentaDiaria
+from .models import ResumenSemanal, SolicitudAnulacionVenta, VentaDiaria
 from django.views import View
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
@@ -28,6 +28,8 @@ from django.http import HttpResponse
 from django.core.exceptions import PermissionDenied
 from apps.ventas.services_anulacion import (
     anular_venta,
+    resolver_solicitud_anulacion,
+    solicitar_anulacion_venta,
     usuario_puede_anular,
 )
 
@@ -326,6 +328,24 @@ class VentaListView(SucursalPermissionMixin, LoginRequiredMixin, ListView):
 
         return qs
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        sucursales = self.get_sucursales_usuario()
+        sucursales_admin = [
+            s for s in sucursales if usuario_puede_anular(self.request.user, sucursal=s)
+        ]
+        context["solicitudes_anulacion_pendientes"] = (
+            SolicitudAnulacionVenta.objects.filter(
+                sucursal__in=sucursales_admin,
+                estado=SolicitudAnulacionVenta.Estado.PENDIENTE,
+            )
+            .select_related("venta", "sucursal", "solicitada_por")
+            .order_by("-created_at")
+            if sucursales_admin
+            else []
+        )
+        return context
+
 
 class VentaDetailView(SucursalPermissionMixin, LoginRequiredMixin, DetailView):
     model = Venta
@@ -534,22 +554,18 @@ class VentaAnularView(
 ):
     template_name = "ventas/venta_confirm_anular.html"
 
-    def dispatch(self, request, *args, **kwargs):
-        if request.user.is_authenticated:
-            if not usuario_puede_anular(request.user):
-                raise PermissionDenied(
-                    "No tienes permiso para anular ventas."
-                )
-
-        return super().dispatch(request, *args, **kwargs)
-
     def get_object(self):
-        return get_object_or_404(
-            Venta.objects.filter(
+        venta = get_object_or_404(
+            Venta.objects.select_related("sucursal").filter(
                 sucursal__in=self.get_sucursales_usuario()
             ),
             pk=self.kwargs["pk"],
         )
+        if not usuario_puede_anular(self.request.user, sucursal=venta.sucursal):
+            raise PermissionDenied(
+                "No tienes permiso para anular ventas."
+            )
+        return venta
 
     def get(self, request, pk):
         venta = self.get_object()
@@ -571,13 +587,14 @@ class VentaAnularView(
         )
 
     def post(self, request, pk):
+        venta = self.get_object()
         motivo = request.POST.get(
             "motivo_anulacion", ""
         )
 
         try:
-            venta = anular_venta(
-                venta_id=pk,
+            anular_venta(
+                venta_id=venta.pk,
                 usuario=request.user,
                 motivo=motivo,
                 sucursales_autorizadas=(
@@ -604,6 +621,86 @@ class VentaAnularView(
         return redirect(
             "ventas:pos_transacciones"
         )
+
+
+class VentaSolicitarAnulacionView(
+    LoginRequiredMixin,
+    SucursalPermissionMixin,
+    View,
+):
+    template_name = "ventas/venta_solicitar_anulacion.html"
+
+    def get_object(self):
+        return get_object_or_404(
+            Venta.objects.select_related("sucursal").filter(
+                sucursal__in=self.get_sucursales_usuario()
+            ),
+            pk=self.kwargs["pk"],
+        )
+
+    def get(self, request, pk):
+        venta = self.get_object()
+        if venta.estado == Venta.EstadoVenta.ANULADA:
+            messages.warning(request, "La venta ya se encuentra anulada.")
+            return redirect("ventas:pos_transacciones")
+        if SolicitudAnulacionVenta.objects.filter(
+            venta=venta,
+            estado=SolicitudAnulacionVenta.Estado.PENDIENTE,
+        ).exists():
+            messages.info(request, "Ya existe una solicitud pendiente de anulación para esta venta.")
+            return redirect("ventas:pos_transacciones")
+        return render(request, self.template_name, {"venta": venta})
+
+    def post(self, request, pk):
+        motivo = request.POST.get("motivo", "")
+        try:
+            solicitar_anulacion_venta(
+                venta_id=pk,
+                usuario=request.user,
+                motivo=motivo,
+                sucursales_autorizadas=self.get_sucursales_usuario(),
+            )
+        except ValidationError as exc:
+            messages.error(request, "; ".join(exc.messages))
+            return redirect("ventas:venta_solicitar_anulacion", pk=pk)
+
+        messages.success(
+            request,
+            "Solicitud de anulación enviada. Un administrador la revisará antes de anular la venta.",
+        )
+        return redirect("ventas:pos_transacciones")
+
+
+class SolicitudAnulacionResolverView(
+    LoginRequiredMixin,
+    SucursalPermissionMixin,
+    View,
+):
+    http_method_names = ["post"]
+
+    def post(self, request, pk):
+        accion = request.POST.get("accion", "")
+        if accion not in ("aprobar", "rechazar"):
+            messages.error(request, "Acción inválida.")
+            return redirect("ventas:venta_list")
+        observacion = request.POST.get("observacion", "")
+        try:
+            solicitud = resolver_solicitud_anulacion(
+                solicitud_id=pk,
+                usuario=request.user,
+                aprobar=(accion == "aprobar"),
+                observacion=observacion,
+                sucursales_autorizadas=self.get_sucursales_usuario(),
+            )
+        except ValidationError as exc:
+            messages.error(request, "; ".join(exc.messages))
+            return redirect("ventas:venta_list")
+
+        if solicitud.estado == SolicitudAnulacionVenta.Estado.APROBADA:
+            messages.success(request, f"Solicitud aprobada: venta #{solicitud.venta_id} anulada correctamente.")
+        else:
+            messages.success(request, f"Solicitud rechazada para la venta #{solicitud.venta_id}.")
+        return redirect("ventas:venta_list")
 
 
 
@@ -2103,7 +2200,7 @@ class POSTransaccionesView(
 
         puede_anular = False
 
-        if usuario_puede_anular(request.user):
+        if usuario_puede_anular(request.user, sucursal=sucursal):
 
             sucursales_autorizadas = (
                 self.get_sucursales_usuario()
@@ -2114,6 +2211,14 @@ class POSTransaccionesView(
                     pk=sucursal.pk
                 ).exists()
             )
+
+        solicitudes_pendientes_ids = set(
+            SolicitudAnulacionVenta.objects.filter(
+                sucursal=sucursal,
+                venta__in=ventas,
+                estado=SolicitudAnulacionVenta.Estado.PENDIENTE,
+            ).values_list("venta_id", flat=True)
+        )
 
         # ---------------------------------------
         # CONTEXTO
@@ -2126,6 +2231,7 @@ class POSTransaccionesView(
             "sucursal_activa": sucursal,
             "pos_seccion": "transacciones",
             "puede_anular": puede_anular,
+            "solicitudes_pendientes_ids": solicitudes_pendientes_ids,
         }
 
         return render(
