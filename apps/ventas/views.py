@@ -2208,6 +2208,41 @@ class POSTicketCorteJsonView(_TicketCorteBaseView):
         return JsonResponse(datos_ticket_corte(corte))
 
 
+class POSAbrirCajonView(
+    LoginRequiredMixin,
+    SucursalActivaMixin,
+    SucursalPermissionMixin,
+    View,
+):
+    http_method_names = ["post"]
+
+    def post(self, request):
+        import logging
+        from apps.core.permissions import tiene_permiso_operacion
+
+        sucursal = request.sucursal_activa
+        if not tiene_permiso_operacion(
+            request.user,
+            sucursal=sucursal,
+            modulos=("ventas", "supervisor", "administracion"),
+        ):
+            raise PermissionDenied("No tienes permiso para abrir el cajón de dinero.")
+
+        logging.getLogger(__name__).info(
+            "Apertura manual de cajón solicitada: usuario=%s empresa_id=%s sucursal_id=%s fecha=%s",
+            request.user.get_username(),
+            sucursal.empresa_id,
+            sucursal.pk,
+            timezone.now().isoformat(),
+        )
+        return JsonResponse({
+            "ok": True,
+            "abrir_cajon": True,
+            "sucursal_id": sucursal.pk,
+            "timestamp": timezone.now().isoformat(),
+        })
+
+
 class POSTransaccionesView(
     LoginRequiredMixin,
     SucursalActivaMixin,

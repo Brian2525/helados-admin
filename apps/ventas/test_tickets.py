@@ -97,3 +97,44 @@ class TicketsPOSTests(TestCase):
         self.assertEqual(self.client.get(reverse("ventas:pos_ticket_venta_json", args=[self.venta_efectivo.pk])).status_code, 404)
         self.assertEqual(self.client.get(reverse("ventas:pos_ticket_corte", args=[self.corte.pk])).status_code, 404)
         self.assertEqual(self.client.get(reverse("ventas:pos_ticket_corte_json", args=[self.corte.pk])).status_code, 404)
+
+    def test_abrir_cajon_manual_permiso_y_auditoria(self):
+        solo_inv = User.objects.create_user("solo_inv_cajon")
+        solo_inv.perfil.inventario = True
+        solo_inv.perfil.save()
+        self.sucursal_a.usuarios.add(solo_inv)
+
+        # Vendedor autorizado -> 200 y abrir_cajon=True
+        self.client.force_login(self.vendedor_a)
+        session = self.client.session
+        session["empresa_activa_id"] = self.empresa_a.pk
+        session["sucursal_activa_id"] = self.sucursal_a.pk
+        session.save()
+        with self.assertLogs("apps.ventas.views", level="INFO") as logs:
+            resp = self.client.post(reverse("ventas:pos_abrir_cajon"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json()["abrir_cajon"])
+        self.assertTrue(any("Apertura manual de cajón" in linea for linea in logs.output))
+
+        # Usuario sin ventas/supervisor/administracion -> 403
+        self.client.force_login(solo_inv)
+        session = self.client.session
+        session["empresa_activa_id"] = self.empresa_a.pk
+        session["sucursal_activa_id"] = self.sucursal_a.pk
+        session.save()
+        self.assertEqual(self.client.post(reverse("ventas:pos_abrir_cajon")).status_code, 403)
+
+    def test_ticket_y_mas_incluyen_adaptador_star_passprnt(self):
+        self.client.force_login(self.vendedor_a)
+        session = self.client.session
+        session["empresa_activa_id"] = self.empresa_a.pk
+        session["sucursal_activa_id"] = self.sucursal_a.pk
+        session.save()
+
+        resp_ticket = self.client.get(reverse("ventas:pos_ticket_venta", args=[self.venta_efectivo.pk]))
+        self.assertContains(resp_ticket, "impresion_pos.js")
+        self.assertContains(resp_ticket, "ticket-json-data")
+
+        resp_mas = self.client.get(reverse("ventas:pos_mas"))
+        self.assertContains(resp_mas, "Star PassPRNT")
+        self.assertContains(resp_mas, "Abrir cajón manualmente")

@@ -1,4 +1,5 @@
 {% extends "core/base_pos.html" %}
+{% load static %}
 {% block title %}Más opciones{% endblock %}
 {% block page_title %}Más{% endblock %}
 {% block content %}
@@ -105,6 +106,47 @@
 
   </div>
 
+  <h2 class="mb-3 mt-8 text-xs font-bold uppercase tracking-wider text-slate-500">Impresora térmica y cajón</h2>
+  <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5" aria-label="Configuración de impresora">
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div>
+        <label for="impresora-driver" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Modo</label>
+        <select id="impresora-driver"
+                class="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20">
+          <option value="navegador">Navegador (@media print)</option>
+          <option value="star_passprnt">Star PassPRNT (TSP100 LAN)</option>
+        </select>
+      </div>
+      <div>
+        <label for="impresora-ancho" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Ancho de papel</label>
+        <select id="impresora-ancho"
+                class="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20">
+          <option value="80">80 mm</option>
+          <option value="58">58 mm</option>
+        </select>
+      </div>
+      <div>
+        <label for="impresora-puerto" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Puerto / IP (opcional)</label>
+        <input id="impresora-puerto" type="text" maxlength="100" placeholder="Ej.: TCP:192.168.1.100"
+               class="min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-700 focus:outline-none focus:ring-2 focus:ring-sky-700/20">
+      </div>
+    </div>
+    <p class="mt-2 text-xs text-slate-500">
+      Configuración guardada solo en este dispositivo para <strong>{{ sucursal_activa.nombre }}</strong>. Para impresión silenciosa y apertura automática de cajón en iPad usa <strong>Star PassPRNT</strong>.
+    </p>
+    <div class="mt-4 flex flex-wrap items-center gap-3">
+      <button type="button" id="btn-guardar-impresora"
+              class="inline-flex min-h-11 items-center justify-center rounded-xl bg-sky-700 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sky-800 touch-manipulation focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">
+        Guardar en este dispositivo
+      </button>
+      <button type="button" id="btn-abrir-cajon-manual"
+              class="inline-flex min-h-11 items-center justify-center rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900 transition hover:bg-amber-100 touch-manipulation focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">
+        Abrir cajón manualmente
+      </button>
+      <span id="impresora-estado" role="status" class="text-xs font-medium text-emerald-700"></span>
+    </div>
+  </section>
+
   <h2 class="mb-3 mt-8 text-xs font-bold uppercase tracking-wider text-slate-400">Sucursal y usuario</h2>
   <div class="space-y-3">
     {% if capacitacion_autorizada %}
@@ -144,6 +186,53 @@
     </form>
   </div>
 </div>
+<script src="{% static 'ventas/js/impresion_pos.js' %}?v=1"></script>
+<script>
+(function () {
+  const sucursalId = "{{ sucursal_activa.pk }}";
+  const driverEl = document.getElementById("impresora-driver");
+  const anchoEl = document.getElementById("impresora-ancho");
+  const puertoEl = document.getElementById("impresora-puerto");
+  const estadoEl = document.getElementById("impresora-estado");
+  const btnGuardar = document.getElementById("btn-guardar-impresora");
+  const btnCajon = document.getElementById("btn-abrir-cajon-manual");
+  if (!window.ImpresionPOS || !driverEl) return;
+
+  const cfg = window.ImpresionPOS.obtenerConfig(sucursalId);
+  driverEl.value = cfg.driver;
+  anchoEl.value = cfg.ancho;
+  puertoEl.value = cfg.puerto;
+
+  btnGuardar.addEventListener("click", function () {
+    window.ImpresionPOS.guardarConfig(sucursalId, {
+      driver: driverEl.value,
+      ancho: anchoEl.value,
+      puerto: puertoEl.value,
+    });
+    estadoEl.textContent = "Configuración guardada en este dispositivo.";
+  });
+
+  btnCajon.addEventListener("click", async function () {
+    const csrf = document.querySelector("[name=csrfmiddlewaretoken]")?.value || "";
+    try {
+      const resp = await fetch("{% url 'ventas:pos_abrir_cajon' %}", {
+        method: "POST",
+        headers: { "X-CSRFToken": csrf },
+      });
+      if (!resp.ok) {
+        estadoEl.textContent = "No tienes permiso o no se pudo registrar la apertura.";
+        return;
+      }
+      const enviado = window.ImpresionPOS.abrirCajonStar(sucursalId);
+      estadoEl.textContent = enviado
+        ? "Apertura registrada y enviada a Star PassPRNT."
+        : "Apertura registrada. Activa Star PassPRNT para enviar pulso RJ11.";
+    } catch (_) {
+      estadoEl.textContent = "Sin conexión: no se pudo registrar la apertura.";
+    }
+  });
+})();
+</script>
 {% include "ventas/pos/_nav_pos.html" %}
 {% include "feedback/modal.html" %}
 <script>{% include "feedback/feedback_modal.js" %}</script>

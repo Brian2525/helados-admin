@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+{% load static %}<!DOCTYPE html>
 <html lang="es">
 <head>
     <meta charset="utf-8">
@@ -69,7 +69,7 @@
 </head>
 <body>
     <div class="acciones">
-        <button type="button" class="btn btn-primario" onclick="window.print()">Imprimir ticket</button>
+        <button type="button" id="btn-imprimir-ticket" class="btn btn-primario">Imprimir ticket</button>
         <a class="btn" href="?ancho={% if ancho == '58' %}80{% else %}58{% endif %}">Formato {% if ancho == "58" %}80mm{% else %}58mm{% endif %}</a>
         <a class="btn" href="{% url 'ventas:pos_transacciones' %}">Volver</a>
     </div>
@@ -136,5 +136,21 @@
             ¡Gracias por su compra!
         </footer>
     </main>
+    {{ ticket|json_script:"ticket-json-data" }}
+    <script src="{% static 'ventas/js/impresion_pos.js' %}?v=1"></script>
+    <script>
+        (function () {
+            const btn = document.getElementById("btn-imprimir-ticket");
+            const dataEl = document.getElementById("ticket-json-data");
+            const ticket = dataEl ? JSON.parse(dataEl.textContent) : null;
+            const sucursalId = "{{ venta.sucursal_id }}";
+            const ancho = "{{ ancho }}";
+            if (btn && window.ImpresionPOS) {
+                btn.addEventListener("click", function () {
+                    window.ImpresionPOS.imprimirTicket(ticket, sucursalId, { ancho: ancho });
+                });
+            }
+        })();
+    </script>
 </body>
 </html>
