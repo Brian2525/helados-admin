@@ -47,6 +47,7 @@
             <p>Efectivo contado: ${{ corte.efectivo_contado|floatformat:2 }} · Diferencia: ${{ corte.diferencia|floatformat:2 }}</p>
             <p>Efectivo a retirar: ${{ corte.efectivo_a_retirar|floatformat:2 }} · Fondo restante: ${{ corte.fondo_cambio|floatformat:2 }}</p>
           {% endif %}
+          <a href="{% url 'ventas:pos_ticket_corte' corte.pk %}" class="mt-2 inline-flex min-h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">Imprimir recibo</a>
         </div>
       {% empty %}<p>Aún no hay cortes.</p>{% endfor %}
     </section>

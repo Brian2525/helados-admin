@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Ticket Venta #{{ ticket.folio }}</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 16px;
+            background: #f1f5f9;
+            color: #0f172a;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 12px;
+            line-height: 1.4;
+        }
+        .acciones {
+            max-width: 340px;
+            margin: 0 auto 12px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            justify-content: center;
+            font-family: system-ui, -apple-system, sans-serif;
+        }
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 40px;
+            padding: 0 14px;
+            border-radius: 8px;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            color: #0f172a;
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn-primario {
+            background: #0369a1;
+            border-color: #0369a1;
+            color: #ffffff;
+        }
+        .ticket {
+            width: {% if ancho == "58" %}58mm{% else %}80mm{% endif %};
+            margin: 0 auto;
+            padding: 12px;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+        }
+        .centro { text-align: center; }
+        .titulo { font-size: 15px; font-weight: 700; margin: 0; }
+        .sub { font-size: 11px; margin: 2px 0; }
+        .sep { border-top: 1px dashed #334155; margin: 8px 0; }
+        .fila { display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+        .total { font-size: 14px; font-weight: 700; }
+        .mod { padding-left: 12px; font-size: 11px; color: #334155; }
+        .anulada { border: 1px solid #991b1b; padding: 4px; text-align: center; font-weight: 700; margin: 6px 0; }
+        @media print {
+            body { background: #ffffff; padding: 0; }
+            .acciones { display: none !important; }
+            .ticket { border: 0; width: 100%; padding: 0 2mm; margin: 0; }
+            @page { size: {% if ancho == "58" %}58mm{% else %}80mm{% endif %} auto; margin: 2mm; }
+        }
+    </style>
+</head>
+<body>
+    <div class="acciones">
+        <button type="button" class="btn btn-primario" onclick="window.print()">Imprimir ticket</button>
+        <a class="btn" href="?ancho={% if ancho == '58' %}80{% else %}58{% endif %}">Formato {% if ancho == "58" %}80mm{% else %}58mm{% endif %}</a>
+        <a class="btn" href="{% url 'ventas:pos_transacciones' %}">Volver</a>
+    </div>
+
+    <main class="ticket" aria-label="Ticket de venta #{{ ticket.folio }}">
+        <header class="centro">
+            <p class="titulo">{{ ticket.empresa }}</p>
+            <p class="sub">{{ ticket.sucursal }}</p>
+            <p class="sub">Ticket #{{ ticket.folio }} · {{ ticket.fecha_hora }}</p>
+            {% if ticket.usuario %}<p class="sub">Atendió: {{ ticket.usuario }}</p>{% endif %}
+        </header>
+
+        {% if ticket.estado == "anulada" %}
+            <div class="anulada">*** VENTA ANULADA ***</div>
+        {% endif %}
+
+        <div class="sep"></div>
+
+        <section>
+            {% for item in ticket.items %}
+                <div class="fila">
+                    <span>{{ item.cantidad }}× {{ item.producto }}{% if item.variante %} ({{ item.variante }}){% endif %}</span>
+                    <span>${{ item.subtotal }}</span>
+                </div>
+                {% for mod in item.modificadores %}
+                    <div class="fila mod">
+                        <span>+ {{ mod.nombre }}</span>
+                        {% if mod.precio_extra != "0.00" %}<span>+${{ mod.precio_extra }}</span>{% endif %}
+                    </div>
+                {% endfor %}
+            {% endfor %}
+        </section>
+
+        <div class="sep"></div>
+
+        <section>
+            <div class="fila"><span>Subtotal</span><span>${{ ticket.subtotal }}</span></div>
+            {% if ticket.descuento != "0.00" %}
+                <div class="fila"><span>Descuento</span><span>-${{ ticket.descuento }}</span></div>
+            {% endif %}
+            <div class="fila total"><span>TOTAL</span><span>${{ ticket.total }}</span></div>
+        </section>
+
+        <div class="sep"></div>
+
+        <section>
+            <div class="fila"><span>Pago</span><span>{{ ticket.metodo_pago_display }}</span></div>
+            {% if ticket.efectivo != "0.00" %}
+                <div class="fila"><span>Efectivo</span><span>${{ ticket.efectivo }}</span></div>
+            {% endif %}
+            {% if ticket.tarjeta != "0.00" %}
+                <div class="fila"><span>Tarjeta</span><span>${{ ticket.tarjeta }}</span></div>
+            {% endif %}
+            {% if ticket.monto_recibido != "0.00" %}
+                <div class="fila"><span>Recibido</span><span>${{ ticket.monto_recibido }}</span></div>
+            {% endif %}
+            {% if ticket.cambio != "0.00" %}
+                <div class="fila"><span>Cambio</span><span>${{ ticket.cambio }}</span></div>
+            {% endif %}
+        </section>
+
+        <div class="sep"></div>
+        <footer class="centro sub">
+            ¡Gracias por su compra!
+        </footer>
+    </main>
+</body>
+</html>

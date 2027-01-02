@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Recibo Corte #{{ ticket.folio }}</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 16px;
+            background: #f1f5f9;
+            color: #0f172a;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+            font-size: 12px;
+            line-height: 1.4;
+        }
+        .acciones {
+            max-width: 340px;
+            margin: 0 auto 12px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            justify-content: center;
+            font-family: system-ui, -apple-system, sans-serif;
+        }
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 40px;
+            padding: 0 14px;
+            border-radius: 8px;
+            border: 1px solid #cbd5e1;
+            background: #ffffff;
+            color: #0f172a;
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .btn-primario {
+            background: #0369a1;
+            border-color: #0369a1;
+            color: #ffffff;
+        }
+        .ticket {
+            width: {% if ancho == "58" %}58mm{% else %}80mm{% endif %};
+            margin: 0 auto;
+            padding: 12px;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+        }
+        .centro { text-align: center; }
+        .titulo { font-size: 15px; font-weight: 700; margin: 0; }
+        .sub { font-size: 11px; margin: 2px 0; }
+        .sep { border-top: 1px dashed #334155; margin: 8px 0; }
+        .fila { display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+        .total { font-size: 14px; font-weight: 700; }
+        @media print {
+            body { background: #ffffff; padding: 0; }
+            .acciones { display: none !important; }
+            .ticket { border: 0; width: 100%; padding: 0 2mm; margin: 0; }
+            @page { size: {% if ancho == "58" %}58mm{% else %}80mm{% endif %} auto; margin: 2mm; }
+        }
+    </style>
+</head>
+<body>
+    <div class="acciones">
+        <button type="button" class="btn btn-primario" onclick="window.print()">Imprimir corte</button>
+        <a class="btn" href="?ancho={% if ancho == '58' %}80{% else %}58{% endif %}">Formato {% if ancho == "58" %}80mm{% else %}58mm{% endif %}</a>
+        <a class="btn" href="{% url 'ventas:cierre_caja' %}">Volver</a>
+    </div>
+
+    <main class="ticket" aria-label="Recibo de corte de caja #{{ ticket.folio }}">
+        <header class="centro">
+            <p class="titulo">{{ ticket.empresa }}</p>
+            <p class="sub">{{ ticket.sucursal }}</p>
+            <p class="sub">CORTE DE CAJA #{{ ticket.folio }} ({{ ticket.tipo_corte_display }})</p>
+            <p class="sub">{{ ticket.fecha_hora }}</p>
+            <p class="sub">Responsable: {{ ticket.responsable }}</p>
+        </header>
+
+        <div class="sep"></div>
+
+        <section>
+            <div class="fila"><span>Ventas incluidas</span><span>{{ ticket.numero_ventas }}</span></div>
+            <div class="fila"><span>Efectivo ventas</span><span>${{ ticket.efectivo }}</span></div>
+            <div class="fila"><span>Tarjeta ventas</span><span>${{ ticket.tarjeta }}</span></div>
+            {% if ticket.otro != "0.00" %}
+                <div class="fila"><span>Otro método</span><span>${{ ticket.otro }}</span></div>
+            {% endif %}
+            <div class="fila total"><span>TOTAL VENTAS</span><span>${{ ticket.total_ventas }}</span></div>
+        </section>
+
+        <div class="sep"></div>
+
+        <section>
+            <div class="fila"><span>Fondo de cambio</span><span>${{ ticket.fondo_cambio }}</span></div>
+            <div class="fila total"><span>EFECTIVO ESPERADO</span><span>${{ ticket.efectivo_esperado }}</span></div>
+            {% if ticket.efectivo_contado is not None %}
+                <div class="fila"><span>Efectivo contado</span><span>${{ ticket.efectivo_contado }}</span></div>
+                <div class="fila total"><span>DIFERENCIA</span><span>${{ ticket.diferencia }}</span></div>
+                <div class="fila"><span>Retiro estimado</span><span>${{ ticket.retiro_estimado }}</span></div>
+            {% endif %}
+        </section>
+
+        {% if ticket.verificado or ticket.observacion %}
+            <div class="sep"></div>
+            <section class="sub">
+                {% if ticket.verificado %}<p>Verificado por: {{ ticket.verificado_por }}</p>{% endif %}
+                {% if ticket.observacion %}<p>Obs.: {{ ticket.observacion }}</p>{% endif %}
+            </section>
+        {% endif %}
+
+        <div class="sep"></div>
+        <footer class="centro sub">
+            Firma: ________________________
+        </footer>
+    </main>
+</body>
+</html>

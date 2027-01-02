@@ -32,6 +32,10 @@ from apps.ventas.services_anulacion import (
     solicitar_anulacion_venta,
     usuario_puede_anular,
 )
+from apps.ventas.services_tickets import (
+    datos_ticket_corte,
+    datos_ticket_venta,
+)
 
 
 
@@ -2145,6 +2149,63 @@ class POSVentaExitosaView(SucursalPermissionMixin, LoginRequiredMixin, View):
 ###
 
 
+
+
+class _TicketVentaBaseView(LoginRequiredMixin, SucursalPermissionMixin, View):
+    def get_venta(self, venta_id):
+        return get_object_or_404(
+            Venta.objects.filter(sucursal__in=self.get_sucursales_usuario())
+            .select_related("sucursal", "sucursal__empresa", "usuario")
+            .prefetch_related("detalles__modificadores"),
+            pk=venta_id,
+        )
+
+
+class POSTicketVentaView(_TicketVentaBaseView):
+    template_name = "ventas/pos/ticket_venta.html"
+
+    def get(self, request, venta_id):
+        venta = self.get_venta(venta_id)
+        ancho = "58" if request.GET.get("ancho") == "58" else "80"
+        return render(request, self.template_name, {
+            "venta": venta,
+            "ticket": datos_ticket_venta(venta),
+            "ancho": ancho,
+        })
+
+
+class POSTicketVentaJsonView(_TicketVentaBaseView):
+    def get(self, request, venta_id):
+        venta = self.get_venta(venta_id)
+        return JsonResponse(datos_ticket_venta(venta))
+
+
+class _TicketCorteBaseView(LoginRequiredMixin, SucursalPermissionMixin, View):
+    def get_corte(self, corte_id):
+        return get_object_or_404(
+            CorteCaja.objects.filter(sucursal__in=self.get_sucursales_usuario())
+            .select_related("sucursal", "sucursal__empresa", "responsable", "verificado_por"),
+            pk=corte_id,
+        )
+
+
+class POSTicketCorteView(_TicketCorteBaseView):
+    template_name = "ventas/pos/ticket_corte.html"
+
+    def get(self, request, corte_id):
+        corte = self.get_corte(corte_id)
+        ancho = "58" if request.GET.get("ancho") == "58" else "80"
+        return render(request, self.template_name, {
+            "corte": corte,
+            "ticket": datos_ticket_corte(corte),
+            "ancho": ancho,
+        })
+
+
+class POSTicketCorteJsonView(_TicketCorteBaseView):
+    def get(self, request, corte_id):
+        corte = self.get_corte(corte_id)
+        return JsonResponse(datos_ticket_corte(corte))
 
 
 class POSTransaccionesView(

@@ -26,5 +26,6 @@
       <button type="submit" class="mt-4 w-full bg-blue-700 text-white py-3 rounded">Confirmar verificación</button>
     </form>
   {% endif %}
+  <a href="{% url 'ventas:pos_ticket_corte' corte.pk %}" class="mt-4 inline-flex min-h-11 w-full items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700">Imprimir recibo del corte</a>
 </div>
 {% endblock %}
